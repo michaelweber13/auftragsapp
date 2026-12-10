@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Auftragstracker</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="theme-color" content="#1d5c8f">
+</head>
+<body>
+<main>
+  <div class="row"><h1 class="grow">Auftragstracker</h1><span id="who" class="muted"></span></div>
+  <nav class="row" id="menu"></nav>
+  <div id="msg" role="status" hidden></div>
+  <div class="panel">
+    <div class="row">
+      <label class="grow">Station dieses Geräts<select id="station"></select></label>
+      <input id="wer" hidden>
+      <label class="grow">Beim Scannen<select id="auto"><option value="">Nur Auftrag öffnen</option><option value="1">1 Scan = Fertig</option><option value="2">1. Scan Start, 2. Scan Fertig</option></select></label>
+    </div>
+    <div class="row">
+      <label class="btn" for="foto" style="flex-direction:row;color:var(--on-accent);background:var(--accent);border-color:var(--accent);font-size:16px">QR-Code fotografieren</label>
+      <button type="button" id="kamera">Mit Kamera scannen</button>
+      <input id="foto" type="file" accept="image/*" capture="environment" hidden>
+      <form id="scanform" class="row grow"><input id="scan" class="grow" placeholder="Handscanner oder Auftragsnummer" aria-label="Handscanner oder Auftragsnummer"><button>Öffnen</button></form>
+    </div>
+  </div>
+  <div id="result" role="alert" hidden></div>
+  <div id="view"></div>
+</main>
+<script src="/qr.js"></script>
+<script src="/jsQR.js"></script>
+<script src="/server-client.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

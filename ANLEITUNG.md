@@ -1,0 +1,100 @@
+# Auftragstracker – eigenständige Version
+
+Braucht nur Python 3.10 oder neuer. Unter Windows `python` statt `python3` schreiben.
+Alle Befehle im Ordner `auftragsapp` ausführen.
+
+## 1. Auf dem eigenen PC ausprobieren
+    python3 server.py scanner-laden      # einmalig, braucht Internet (für den Kamera-Scanner)
+    python3 server.py start --test
+Beim ersten Start erscheint das Passwort für `admin`. Dann http://127.0.0.1:8080 öffnen.
+`--test` ist nur auf diesem PC erreichbar. Fürs Handy siehe den nächsten Abschnitt.
+
+## Mit dem Handy im Heimnetz ausprobieren
+Nur zu Hause und mit Testdaten: Die Verbindung ist **nicht verschlüsselt**, wer im selben WLAN ist,
+könnte Passwörter mitlesen. Nie in öffentlichen oder Gäste-WLANs, keine Portweiterleitung im Router.
+
+    python3 server.py scanner-laden      # einmalig, sonst erkennt «QR-Code fotografieren» nichts
+    python3 server.py start --heimnetz
+
+1. Das Fenster zeigt eine Adresse wie `http://192.168.1.23:8080`.
+2. Fragt die Firewall, den Zugriff für **private Netzwerke** erlauben.
+3. **Auch am PC diese Adresse öffnen** (nicht 127.0.0.1), damit die QR-Codes auf dem Handy funktionieren.
+4. Handy ins gleiche WLAN, Adresse eintippen, anmelden.
+5. Am PC einen Auftrag öffnen, auf dem Handy Station wählen, «QR-Code fotografieren» und den Code am Bildschirm aufnehmen.
+
+Die Live-Kamera gibt es nur mit HTTPS. Ändert sich die Adresse des PCs, zeigen früher gedruckte
+Etiketten auf die alte Adresse (in der App fotografiert funktionieren sie trotzdem).
+
+## 2. Richtiger Betrieb mit HTTPS
+Ohne HTTPS startet der Server nicht (ausser im Testmodus).
+
+**Online (empfohlen für Zugriff von unterwegs):** kleiner Linux-Server bei einem Anbieter
+(Standort Schweiz/EU), eigene Domain, [Caddy](https://caddyserver.com) davor (siehe `Caddyfile`).
+
+    python3 server.py start --proxy
+    caddy run
+
+**Nur in der Firma:** Caddy mit `tls internal` (siehe `Caddyfile`), oder ein Zertifikat eurer IT:
+
+    python3 server.py start --cert firma.pem --key firma.key      # https://servername:8443
+
+Der Server muss dauerhaft laufen (Windows: Aufgabenplanung «beim Systemstart»; Linux: systemd-Dienst).
+
+## 3. Auf dem Handy als App
+Seite öffnen. iPhone (Safari): Teilen → «Zum Home-Bildschirm». Android (Chrome): Menü → «App installieren».
+
+## 4. Benutzer, Rollen und Stationen
+Als Admin auf «Benutzer»: Name und Passwort eingeben, Rolle und Station wählen.
+Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigenes Passwort.
+
+- **Station fest:** Die Person sieht und bucht nur an dieser Station. Ändern kann das nur der Admin.
+- **Ohne Häkchen:** Die Station ist nur der Startwert nach dem Anmelden und kann gewechselt werden.
+
+| | Admin | Büro | Werkstatt | Buchhaltung |
+|---|---|---|---|---|
+| Aufträge sehen und suchen | ja | ja | ja | ja |
+| Buchen (Start, Pause, Fertig) | ja | ja | ja | nein |
+| Erfassen, ändern, löschen, Protokoll | ja | ja | nein | nein |
+| Zeiten ansehen | ja | nein | nein | ja |
+| Benutzer und Stationen verwalten | ja | nein | nein | nein |
+
+Passwort des Admins vergessen: `python3 server.py passwort admin`.
+Eine Anmeldung gilt 12 Stunden. Nach 5 Fehlversuchen ist ein Name 15 Minuten gesperrt.
+
+## Zeiterfassung
+Beim Scannen «1. Scan Start, 2. Scan Fertig» wählen. «Pause» und «Weiter» gibt es beim Auftrag.
+Die Zeit zählt für die Person, die gestartet bzw. fortgesetzt hat. Pausen müssen gedrückt werden,
+sonst läuft die Zeit weiter (auch über Nacht). «1 Scan = Fertig» erfasst keine Zeit.
+«Zurücksetzen» nimmt die Zeit aus dem Total; sie bleibt als «verworfen» sichtbar.
+
+## Auftragsnummer, Scannen, Lagerung
+- Die Auftragsnummer wird fortlaufend vergeben (höchste bisherige Zahl + 1) und kann nicht geändert werden.
+- Was beim Scannen passiert, stellt der Admin pro Benutzer unter «Benutzer» ein.
+- Nach der letzten Station öffnet sich die Lager-Seite. Ohne Angabe bleibt der Auftrag bei den laufenden («Lagerort fehlt»).
+- Zeiterfassung pro Auftrag als Excel: beim Auftrag oder unter «Zeiten» (Admin und Buchhaltung).
+
+## Neue Version einspielen
+1. App beenden (`Ctrl` + `C`).
+2. Neues ZIP entpacken.
+3. Den Ordner `daten` aus dem alten Ordner in den neuen kopieren (dort liegen alle Aufträge und Benutzer).
+4. `python3 server.py scanner-laden`, dann wie gewohnt starten.
+
+## 5. Backups
+- Jeden Tag automatisch nach `daten/backups/`, 30 Tage lang. Jedes Backup wird nach dem Erstellen geprüft.
+- **Zweiter Ort (wichtig, falls der Server ausfällt):**
+  `python3 server.py start ... --backup-kopie /pfad/zum/netzlaufwerk`
+- Probe: `python3 server.py pruefen`
+- Wiederherstellen (Server vorher stoppen):
+  `python3 server.py wiederherstellen daten/backups/auftraege-JJJJ-MM-TT.db`
+
+Backups enthalten Kundendaten und Passwort-Prüfwerte: nur geschützt ablegen.
+**Einmal vor dem Start und danach etwa halbjährlich eine Wiederherstellung durchspielen.**
+
+## 6. Protokoll
+Jede Anmeldung und Änderung wird mit Zeit und Login festgehalten und lässt sich in der App nicht
+ändern. Wer Zugriff auf den Server selbst hat, kann die Datenbankdatei trotzdem verändern.
+
+## Vor dem echten Einsatz
+- Jemand mit IT-Kenntnissen soll Installation, Firewall, Updates und Backups prüfen.
+- Mitarbeiter informieren, was erfasst wird.
+- Die Etiketten aus dem Prototyp gelten hier nicht; Aufträge neu erfassen und Etiketten neu drucken.

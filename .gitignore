@@ -1,0 +1,6 @@
+# Echte Daten und Backups nicht ins Git
+daten/
+*.db
+*.pem
+*.key
+__pycache__/

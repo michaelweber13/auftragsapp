@@ -1,0 +1,862 @@
+#!/usr/bin/env python3
+"""Auftragstracker: eigenständiger Server (nur Python-Standardbibliothek).
+
+  python3 server.py start --cert cert.pem --key key.pem   HTTPS direkt
+  python3 server.py start --proxy                          hinter einem HTTPS-Proxy (nur 127.0.0.1)
+  python3 server.py start --test                           nur auf diesem PC, ohne HTTPS
+  python3 server.py start --heimnetz                       zum Ausprobieren mit dem Handy im eigenen WLAN, ohne HTTPS
+  python3 server.py backup                                 sofort sichern
+  python3 server.py pruefen [datei]                        Backup probeweise wiederherstellen
+  python3 server.py wiederherstellen <datei>               Server vorher stoppen
+  python3 server.py passwort <login>                       neues Einmal-Passwort
+  python3 server.py scanner-laden                          Kamera-Scanner (jsQR) herunterladen
+"""
+import argparse, csv, datetime, hashlib, hmac, io, ipaddress, json, os, re, secrets, shutil, socket, sqlite3, ssl, sys, tempfile, threading, time, zipfile
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from xml.sax.saxutils import escape
+
+BASE = Path(__file__).resolve().parent
+STATIC = BASE / "static"
+DATA = Path(os.environ.get("AUFTRAG_DATEN", BASE / "daten"))
+DB = DATA / "auftraege.db"
+BACKUPS = DATA / "backups"
+KEEP_DAYS = 30
+SESSION_HOURS = 12
+ITERATIONS = 600_000
+STATIONS = ["lasern", "scheren", "kanten", "walzen", "entgraten", "saegen", "schweissen", "bohren", "gewinde"]
+ROLES = ["admin", "buero", "werkstatt", "buchhaltung"]
+STATION_NAMES = dict(zip(STATIONS, ["Lasern", "Scheren", "Kanten", "Walzen", "Entgraten", "Sägen", "Schweissen", "Bohren/Senken", "Gewindeschneiden"]))
+SCANMODES = ["", "1", "2"]
+STORE_PLACES = ["Halle 1", "Halle 2", "Kleinteile H1", "Kleinteile H2", "Draussen"]
+PACKAGING = ["Paletten", "Palette klein", "Verschlag", "Schachtel", "Lose", "Auf Holz"]
+NEEDS_SIZE = ["Verschlag", "Auf Holz"]
+TEXT_FIELDS = ["offerte", "kunde", "beschrieb", "menge", "termin"]
+FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/server-client.js": ("server-client.js", "text/javascript; charset=utf-8"),
+    "/qr.js": ("qr.js", "text/javascript; charset=utf-8"),
+    "/jsQR.js": ("jsQR.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "/icon-192.png": ("icon-192.png", "image/png"),
+    "/icon-512.png": ("icon-512.png", "image/png"),
+}
+LOCK = threading.Lock()      # serialises all changes
+FAILS = {}                   # login -> [timestamps of failed attempts]
+
+
+class Fail(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+# ---------- database ----------
+def connect(path=None):
+    con = sqlite3.connect(path or DB, timeout=10)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+class database:
+    """with database() as con: commit on success, always close."""
+    def __enter__(self):
+        self.con = connect()
+        return self.con
+
+    def __exit__(self, kind, *_):
+        if kind is None:
+            self.con.commit()
+        self.con.close()
+
+
+def init_db():
+    DATA.mkdir(parents=True, exist_ok=True)
+    BACKUPS.mkdir(exist_ok=True)
+    if os.name == "posix":
+        os.chmod(DATA, 0o700)
+    with database() as con:
+        con.executescript("""
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, login TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+          role TEXT NOT NULL, salt BLOB NOT NULL, hash BLOB NOT NULL, active INTEGER NOT NULL DEFAULT 1, must_change INTEGER NOT NULL DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY, data TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY, ts TEXT NOT NULL, login TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS log_no_update BEFORE UPDATE ON log BEGIN SELECT RAISE(ABORT,'Protokoll ist unveraenderlich'); END;
+        CREATE TRIGGER IF NOT EXISTS log_no_delete BEFORE DELETE ON log BEGIN SELECT RAISE(ABORT,'Protokoll ist unveraenderlich'); END;
+        CREATE TABLE IF NOT EXISTS times(id INTEGER PRIMARY KEY, order_id TEXT NOT NULL, station TEXT NOT NULL, name TEXT NOT NULL,
+          start REAL NOT NULL, stop REAL, void INTEGER NOT NULL DEFAULT 0);
+        """)
+        migrate(con)
+
+
+def migrate(con):
+    """Brings a database of an earlier version up to date without losing anything."""
+    columns = [r["name"] for r in con.execute("PRAGMA table_info(users)")]
+    if "scanmode" not in columns:
+        con.execute("ALTER TABLE users ADD COLUMN scanmode TEXT NOT NULL DEFAULT '2'")
+    if "station" not in columns:
+        con.execute("ALTER TABLE users ADD COLUMN station TEXT NOT NULL DEFAULT ''")
+        con.execute("ALTER TABLE users ADD COLUMN locked INTEGER NOT NULL DEFAULT 0")
+        # So far "buero" managed the users. The first such account becomes the admin.
+        con.execute("UPDATE users SET role='admin' WHERE id=(SELECT id FROM users WHERE role='buero' AND active=1 "
+                    "ORDER BY login!='admin', id LIMIT 1)")
+
+
+def track_time(con, user, oid, station, action, now):
+    key = (oid, station)
+    if action == "start":
+        if not con.execute("SELECT 1 FROM times WHERE order_id=? AND station=? AND stop IS NULL AND void=0", key).fetchone():
+            con.execute("INSERT INTO times(order_id,station,name,start) VALUES(?,?,?,?)", (*key, user["name"], now))
+    elif action == "reset":  # stays visible for accounting, but no longer counts
+        con.execute("UPDATE times SET void=1, stop=COALESCE(stop,?) WHERE order_id=? AND station=?", (now, *key))
+    else:
+        con.execute("UPDATE times SET stop=? WHERE order_id=? AND station=? AND stop IS NULL", (now, *key))
+
+
+def time_rows(con, query):
+    params = parse_qs(query)
+    def day(key, add):
+        value = params.get(key, [""])[0]
+        if not value:
+            return None
+        try:
+            return datetime.datetime.combine(datetime.date.fromisoformat(value) + datetime.timedelta(add), datetime.time()).timestamp()
+        except (ValueError, OverflowError):
+            raise Fail(400, "Ungültiges Datum.")
+    first, end = day("from", 0), day("to", 1)
+    orders = {r["id"]: json.loads(r["data"]) for r in con.execute("SELECT id,data FROM orders")}
+    deleted = {r["id"] for r in con.execute("SELECT id FROM orders WHERE deleted=1")}
+    out = []
+    for r in con.execute("SELECT * FROM times ORDER BY start"):
+        if (first and r["start"] < first) or (end and r["start"] >= end):
+            continue
+        o = orders.get(r["order_id"], {})
+        out.append({"id": "" if r["order_id"] in deleted else r["order_id"], "nr": o.get("nr", ""), "offerte": o.get("offerte", ""), "kunde": o.get("kunde", ""),
+                    "station": STATION_NAMES.get(r["station"], r["station"]), "name": r["name"], "start": r["start"],
+                    "stop": r["stop"], "seconds": (r["stop"] or time.time()) - r["start"], "void": bool(r["void"])})
+    return out
+
+
+def csv_file(filename, head, rows):
+    out = io.StringIO()
+    writer = csv.writer(out, delimiter=";", quoting=csv.QUOTE_ALL)
+    writer.writerow(head)
+    for row in rows:
+        # Cells starting like a formula are defused for Excel.
+        writer.writerow(["'" + c if isinstance(c, str) and c and c[0] in "=+-@\t\r" else c for c in row])
+    return 200, ("\ufeff" + out.getvalue()).encode(), "text/csv; charset=utf-8", [("Content-Disposition", f'attachment; filename="{filename}"')]
+
+
+def log(con, login, action, target="", detail=None):
+    con.execute("INSERT INTO log(ts,login,action,target,detail) VALUES(?,?,?,?,?)",
+                (datetime.datetime.now().astimezone().isoformat(timespec="seconds"), login, action, target,
+                 json.dumps(detail or {}, ensure_ascii=False)))
+
+
+# ---------- passwords and users ----------
+def hash_pw(password, salt):
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, ITERATIONS)
+
+
+def check_new_pw(password):
+    if not isinstance(password, str) or not 10 <= len(password) <= 200:
+        raise Fail(400, "Das Passwort braucht mindestens 10 Zeichen.")
+
+
+def set_password(con, user_id, password, must_change):
+    salt = secrets.token_bytes(16)
+    con.execute("UPDATE users SET salt=?, hash=?, must_change=? WHERE id=?", (salt, hash_pw(password, salt), must_change, user_id))
+    con.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+
+
+def check_station(station, locked):
+    if station and station not in STATIONS:
+        raise Fail(400, "Unbekannte Station.")
+    if locked and not station:
+        raise Fail(400, "Für eine feste Zuteilung zuerst eine Station wählen.")
+    return int(locked)
+
+
+def create_user(con, name, role, password, station="", locked=False, scanmode="2"):
+    if not re.fullmatch(r"[\w .'-]{2,40}", name):
+        raise Fail(400, "Name: 2 bis 40 Zeichen, Buchstaben, Zahlen, Leerzeichen, Punkt, Strich.")
+    login = name.casefold()
+    locked = check_station(station, locked)
+    if role not in ROLES or scanmode not in SCANMODES:
+        raise Fail(400, "Unbekannte Rolle oder Scan-Einstellung.")
+    if con.execute("SELECT 1 FROM users WHERE login=?", (login,)).fetchone():
+        raise Fail(400, "Diesen Namen gibt es schon.")
+    cur = con.execute("INSERT INTO users(login,name,role,salt,hash,station,locked,scanmode) VALUES(?,?,?,?,?,?,?,?)", (login, name, role, b"", b"", station, locked, scanmode))
+    set_password(con, cur.lastrowid, password, 1)
+
+
+# ---------- orders ----------
+def clean_route(route):
+    if not isinstance(route, list) or not route or any(k not in STATIONS for k in route) or len(set(route)) != len(route):
+        raise Fail(400, "Ungültige Reihenfolge der Stationen.")
+    return route
+
+
+def clean_fields(body):
+    out = {}
+    for k in TEXT_FIELDS:
+        if k in body:
+            if not isinstance(body[k], str) or len(body[k]) > 300:
+                raise Fail(400, "Ein Feld ist ungültig oder zu lang.")
+            out[k] = body[k].strip()
+    if "express" in body:
+        out["express"] = bool(body["express"])
+    if out.get("termin") and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", out["termin"]):
+        raise Fail(400, "Ungültiger Termin.")
+    if "kunde" in out and not out["kunde"]:
+        raise Fail(400, "Der Kunde ist Pflicht.")
+    return out
+
+
+def get_order(con, oid):
+    row = con.execute("SELECT data FROM orders WHERE id=? AND deleted=0", (oid,)).fetchone()
+    if not row:
+        raise Fail(404, "Auftrag nicht gefunden.")
+    return json.loads(row["data"])
+
+
+def next_number(con):
+    """Highest number ever used plus one. Deleted orders count too, so numbers are never reused."""
+    used = [json.loads(r["data"]).get("nr", "") for r in con.execute("SELECT data FROM orders")]
+    return str(max((int(n) for n in used if re.fullmatch(r"[0-9]{1,12}", n)), default=0) + 1)
+
+
+def all_done(data):
+    return all(data["st"].get(k, {}).get("ende") for k in data["route"])
+
+
+def clean_storage(items):
+    def size(value, required):
+        if value in (None, "") and not required:
+            return None
+        try:
+            number = float(str(value).replace(",", "."))
+        except ValueError:
+            number = 0
+        if not 0 < number <= 100:
+            raise Fail(400, "Bitte die Grösse in Metern angeben.")
+        return round(number, 2)
+
+    if not isinstance(items, list) or not 1 <= len(items) <= 20:
+        raise Fail(400, "Bitte Lagerort und Verpackung angeben.")
+    out = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("ort") not in STORE_PLACES or item.get("verpackung") not in PACKAGING:
+            raise Fail(400, "Bitte Lagerort und Verpackung wählen.")
+        count = str(item.get("anzahl", ""))
+        if not re.fullmatch(r"[0-9]{1,5}", count) or int(count) < 1:
+            raise Fail(400, "Bitte die Anzahl angeben.")
+        row = {"ort": item["ort"], "verpackung": item["verpackung"], "anzahl": int(count)}
+        if row["verpackung"] in NEEDS_SIZE:
+            row |= {"laenge": size(item.get("laenge"), True), "breite": size(item.get("breite"), True), "hoehe": size(item.get("hoehe"), False)}
+        out.append(row)
+    return out
+
+
+def storage_text(row):
+    text = f"{row['anzahl']} x {row['verpackung']}, {row['ort']}"
+    if row.get("laenge"):
+        text += ", " + " x ".join(f"{row[k]:g}" for k in ("laenge", "breite", "hoehe") if row.get(k)) + " m"
+    return text
+
+
+# ---------- Excel ----------
+def xlsx(sheets):
+    """Small .xlsx writer. sheets: [(name, column widths, rows)], a cell is a value or (value, style[, formula])."""
+    def column(i):
+        return chr(65 + i)
+
+    def cell(ref, value):
+        style, formula = 0, None
+        if isinstance(value, tuple):
+            value, style, *rest = value
+            formula = rest[0] if rest else None
+        if formula:
+            return f'<c r="{ref}" s="{style}"><f>{escape(formula)}</f><v>{value}</v></c>'
+        if isinstance(value, (int, float)):
+            return f'<c r="{ref}" s="{style}"><v>{value}</v></c>'
+        # Text is stored as text, so Excel never runs it as a formula.
+        text = re.sub(r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]", "", str(value or ""))
+        return f'<c r="{ref}" s="{style}" t="inlineStr"><is><t xml:space="preserve">{escape(text)}</t></is></c>'
+
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    kind = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+    border = '<border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/><diagonal/></border>'
+    # styles: 0 plain, 1 title, 2 table head, 3 cell, 4 duration, 5 total label, 6 total duration, 7 total number
+    xf = lambda num, font, fill, line: f'<xf numFmtId="{num}" fontId="{font}" fillId="{fill}" borderId="{line}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="top" wrapText="{line}"/></xf>'
+    styles = (f'<styleSheet xmlns="{main}"><numFmts count="1"><numFmt numFmtId="164" formatCode="[h]:mm"/></numFmts>'
+              '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+              '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+              '<fill><patternFill patternType="solid"><fgColor rgb="FFD9E5F0"/><bgColor indexed="64"/></patternFill></fill></fills>'
+              f'<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>{border}</borders>'
+              '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8">'
+              + xf(0, 0, 0, 0) + xf(0, 1, 0, 0) + xf(0, 2, 2, 1) + xf(0, 0, 0, 1) + xf(164, 0, 0, 1) + xf(0, 2, 2, 1) + xf(164, 2, 2, 1) + xf(1, 2, 2, 1)
+              + '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>')
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+        overrides = "".join(f'<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="{kind}.worksheet+xml"/>' for i in range(1, len(sheets) + 1))
+        z.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+                   f'<Override PartName="/xl/workbook.xml" ContentType="{kind}.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="{kind}.styles+xml"/>{overrides}</Types>')
+        z.writestr("_rels/.rels", f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+        z.writestr("xl/workbook.xml", f'<workbook xmlns="{main}" xmlns:r="{rel}"><sheets>'
+                   + "".join(f'<sheet name="{escape(n)}" sheetId="{i}" r:id="rId{i}"/>' for i, (n, _, _) in enumerate(sheets, 1)) + "</sheets></workbook>")
+        z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   + "".join(f'<Relationship Id="rId{i}" Type="{rel}/worksheet" Target="worksheets/sheet{i}.xml"/>' for i in range(1, len(sheets) + 1))
+                   + f'<Relationship Id="rId{len(sheets) + 1}" Type="{rel}/styles" Target="styles.xml"/></Relationships>')
+        z.writestr("xl/styles.xml", styles)
+        for i, (_, widths, rows) in enumerate(sheets, 1):
+            cols = "".join(f'<col min="{c}" max="{c}" width="{w}" customWidth="1"/>' for c, w in enumerate(widths, 1))
+            body = "".join(f'<row r="{r}">' + "".join(cell(f"{column(c)}{r}", v) for c, v in enumerate(row)) + "</row>" for r, row in enumerate(rows, 1))
+            z.writestr(f"xl/worksheets/sheet{i}.xml", f'<worksheet xmlns="{main}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><cols>{cols}</cols><sheetData>{body}</sheetData>'
+                       '<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="portrait" fitToHeight="0"/></worksheet>')
+    return buffer.getvalue()
+
+
+def order_workbook(con, oid, data):
+    minutes = lambda seconds: int(seconds / 60 + 0.5)
+    stamp = lambda t: datetime.datetime.fromtimestamp(t).strftime("%d.%m.%Y %H:%M") if t else ""
+    entries = list(con.execute("SELECT * FROM times WHERE order_id=? ORDER BY start", (oid,)))
+    date = "".join(reversed(re.split("(-)", data.get("termin", "")))).replace("-", ".")
+    rows = [[(f"Zeiterfassung Auftrag {data['nr']}", 1)], []]
+    for label, value in [("Kunde", data["kunde"]), ("Offertennummer", data.get("offerte")), ("Beschrieb", data.get("beschrieb")),
+                         ("Stückzahl", data.get("menge")), ("Liefertermin", date)]:
+        rows.append([(label, 5), (value or "", 3)])
+    rows += [[], [(h, 2) for h in ("Station", "Mitarbeiter", "Minuten", "Zeit (h:mm)", "Status")]]
+    first = len(rows) + 1
+    stations = data["route"] + [k for k in STATIONS if k not in data["route"] and any(e["station"] == k and not e["void"] for e in entries)]
+    total = 0
+    for k in stations:
+        mine = [e for e in entries if e["station"] == k and not e["void"]]
+        value = minutes(sum((e["stop"] or time.time()) - e["start"] for e in mine))
+        total += value
+        step = data["st"].get(k, {})
+        status = "Fertig" if step.get("ende") else "Pausiert" if step.get("pause") else "Läuft" if step.get("start") else "Offen"
+        n = len(rows) + 1
+        rows.append([(STATION_NAMES[k], 3), (", ".join(dict.fromkeys(e["name"] for e in mine)), 3), (value, 3),
+                     (value / 1440, 4, f"C{n}/1440"), (status, 3)])
+    last = len(rows)
+    rows.append([("Total", 5), ("", 5), (total, 7, f"SUM(C{first}:C{last})"), (total / 1440, 6, f"SUM(D{first}:D{last})"), ("", 5)])
+    if data.get("lager"):
+        rows += [[], [("Lagerung", 5)]] + [[(storage_text(r), 0)] for r in data["lager"]]
+    detail = [[(h, 2) for h in ("Station", "Mitarbeiter", "Start", "Ende", "Minuten", "Hinweis")]]
+    for e in entries:
+        detail.append([(STATION_NAMES.get(e["station"], e["station"]), 3), (e["name"], 3), (stamp(e["start"]), 3), (stamp(e["stop"]), 3),
+                       (minutes((e["stop"] or time.time()) - e["start"]), 3),
+                       ("verworfen, zählt nicht" if e["void"] else "läuft noch" if not e["stop"] else "", 3)])
+    return xlsx([("Übersicht", [20, 30, 11, 13, 12], rows), ("Einträge", [18, 24, 18, 18, 10, 24], detail)])
+
+
+def save_order(con, oid, data):
+    con.execute("UPDATE orders SET data=? WHERE id=?", (json.dumps(data, ensure_ascii=False), oid))
+
+
+# ---------- backups ----------
+def verify(path):
+    """Restores the backup into a temporary file and reads it. Returns the row counts."""
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / "probe.db"
+        shutil.copyfile(path, copy)
+        con = connect(copy)
+        try:
+            if con.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise RuntimeError("Datei ist beschädigt")
+            counts = {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("users", "orders", "log")}
+            for row in con.execute("SELECT data FROM orders"):
+                json.loads(row["data"])
+            return counts
+        finally:
+            con.close()
+
+
+def backup(copy_to=None, name=None):
+    BACKUPS.mkdir(parents=True, exist_ok=True)
+    target = BACKUPS / (name or f"auftraege-{datetime.date.today().isoformat()}.db")
+    part = target.with_suffix(".part")
+    source, dest = connect(), sqlite3.connect(part)
+    try:
+        source.backup(dest)
+        dest.execute("DELETE FROM sessions")       # no valid logins inside backups
+        dest.commit()
+        dest.execute("PRAGMA journal_mode=DELETE")  # one self-contained file
+    finally:
+        dest.close()
+        source.close()
+    verify(part)
+    os.replace(part, target)
+    if copy_to:
+        Path(copy_to).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(target, Path(copy_to) / target.name)
+    limit = (datetime.date.today() - datetime.timedelta(days=KEEP_DAYS)).isoformat()
+    for folder in [BACKUPS] + ([Path(copy_to)] if copy_to else []):
+        for old in folder.glob("auftraege-????-??-??.db"):
+            if old.stem[-10:] < limit:
+                old.unlink()
+    return target
+
+
+def backup_loop(copy_to):
+    done = None
+    while True:
+        today = datetime.date.today()
+        if done != today:
+            try:
+                # Never overwrite today's backup after a restart: it may be the last good state.
+                target = BACKUPS / f"auftraege-{today.isoformat()}.db"
+                if target.exists():
+                    done = today
+                    continue
+                print("Backup erstellt und geprüft:", backup(copy_to), flush=True)
+                done = today
+            except Exception as e:  # keep serving, try again in an hour
+                print("BACKUP FEHLGESCHLAGEN:", e, file=sys.stderr, flush=True)
+        time.sleep(3600)
+
+
+def restore(path):
+    counts = verify(path)
+    init_db()
+    safety = backup(name=f"vor-wiederherstellung-{datetime.datetime.now():%Y%m%d-%H%M%S}.db")
+    source, dest = connect(path), connect()
+    try:
+        source.backup(dest)
+    finally:
+        source.close()
+        dest.close()
+    with database() as con:
+        con.execute("DELETE FROM sessions")
+        log(con, "konsole", "Backup wiederhergestellt", Path(path).name)
+    return counts, safety
+
+
+# ---------- HTTP ----------
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Auftragstracker"
+    sys_version = ""
+    secure = True
+    behind_proxy = False
+    timeout = 30
+
+    def log_message(self, *args):
+        pass
+
+    def send(self, status, body, ctype="application/json", extra=()):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(status)
+        headers = [("Content-Type", ctype), ("Content-Length", str(len(body))), ("Cache-Control", "no-store"),
+                   ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"),
+                   ("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+                                               "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"),
+                   ("Permissions-Policy", "camera=(self)")]
+        if self.secure:
+            headers.append(("Strict-Transport-Security", "max-age=31536000"))
+        for k, v in headers + list(extra):
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def cookie(self, value, age):
+        return ("Set-Cookie", f"sid={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}" + ("; Secure" if self.secure else ""))
+
+    def token_hash(self):
+        jar = SimpleCookie()
+        try:
+            jar.load(self.headers.get("Cookie", ""))
+        except Exception:
+            return ""
+        return hashlib.sha256(jar["sid"].value.encode()).hexdigest() if "sid" in jar else ""
+
+    def user(self, con):
+        row = con.execute("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.active=1",
+                          (self.token_hash(), time.time())).fetchone()
+        if not row:
+            raise Fail(401, "Bitte anmelden.")
+        return row
+
+    def body(self):
+        # The custom header cannot be sent by a foreign website without permission (CSRF protection).
+        if self.headers.get("X-App") != "1":
+            raise Fail(403, "Anfrage abgelehnt.")
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+            if not 0 <= size <= 20_000:
+                raise Fail(413, "Anfrage zu gross.")
+            data = json.loads(self.rfile.read(size) or b"{}")
+        except ValueError:
+            raise Fail(400, "Ungültige Anfrage.")
+        if not isinstance(data, dict):
+            raise Fail(400, "Ungültige Anfrage.")
+        return data
+
+    def handle_request(self):
+        try:
+            path = urlsplit(self.path).path
+            if self.command in ("GET", "HEAD") and path in FILES:
+                name, ctype = FILES[path]
+                file = STATIC / name
+                if not file.is_file():
+                    raise Fail(404, "Nicht gefunden.")
+                return self.send(200, file.read_bytes(), ctype)
+            if path == "/api/login" and self.command == "POST":
+                return self.login(self.body())
+            body = self.body() if self.command in ("POST", "PUT", "PATCH", "DELETE") else {}
+            with LOCK, database() as con:
+                result = self.api(con, self.user(con), path, body)
+            self.send(*result)
+        except Fail as e:
+            self.send(e.status, {"error": e.message})
+        except (BrokenPipeError, ConnectionError):
+            pass
+        except Exception as e:
+            print("Fehler:", repr(e), file=sys.stderr, flush=True)
+            self.send(500, {"error": "Serverfehler."})
+
+    do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = handle_request
+
+    def login(self, body):
+        login, password = str(body.get("login", "")).strip().casefold()[:60], str(body.get("password", ""))[:200]
+        now = time.time()
+        recent = [t for t in FAILS.get(login, []) if now - t < 900]
+        if len(recent) >= 5:
+            raise Fail(429, "Zu viele Fehlversuche. Bitte 15 Minuten warten.")
+        with database() as con:
+            user = con.execute("SELECT * FROM users WHERE login=? AND active=1", (login,)).fetchone()
+        # Hash even for unknown logins so the response time does not reveal which logins exist.
+        digest = hash_pw(password, user["salt"] if user else b"0" * 16)
+        if not user or not hmac.compare_digest(digest, user["hash"]):
+            FAILS[login] = recent + [now]
+            if len(FAILS) > 1000:
+                FAILS.clear()
+            with LOCK, database() as con:
+                log(con, login or "-", "Anmeldung fehlgeschlagen")
+            raise Fail(401, "Name oder Passwort falsch.")
+        FAILS.pop(login, None)
+        token = secrets.token_urlsafe(32)
+        with LOCK, database() as con:
+            con.execute("DELETE FROM sessions WHERE expires<?", (now,))
+            con.execute("INSERT INTO sessions VALUES(?,?,?)", (hashlib.sha256(token.encode()).hexdigest(), user["id"], now + SESSION_HOURS * 3600))
+            log(con, login, "Angemeldet")
+        self.send(200, {"ok": True}, extra=[self.cookie(token, SESSION_HOURS * 3600)])
+
+    def api(self, con, user, path, body):
+        method, login, office = self.command, user["login"], user["role"] in ("admin", "buero")
+
+        def need_office():
+            if not office:
+                raise Fail(403, "Dafür fehlt dir die Berechtigung.")
+
+        if path == "/api/me" and method == "GET":
+            return 200, {"login": login, "name": user["name"], "role": user["role"], "mustChange": bool(user["must_change"]),
+                         "station": user["station"], "scanmode": user["scanmode"], "locked": bool(user["locked"]) and user["role"] != "admin"}
+        if path == "/api/logout" and method == "POST":
+            con.execute("DELETE FROM sessions WHERE token=?", (self.token_hash(),))
+            log(con, login, "Abgemeldet")
+            return 200, {"ok": True}, "application/json", [self.cookie("", 0)]
+        if path == "/api/password" and method == "POST":
+            if not hmac.compare_digest(hash_pw(str(body.get("old", ""))[:200], user["salt"]), user["hash"]):
+                raise Fail(400, "Das bisherige Passwort stimmt nicht.")
+            check_new_pw(body.get("new"))
+            if body["new"] == body.get("old"):
+                raise Fail(400, "Das neue Passwort muss anders sein.")
+            set_password(con, user["id"], body["new"], 0)
+            log(con, login, "Passwort geändert", login)
+            return 200, {"ok": True}, "application/json", [self.cookie("", 0)]
+        if user["must_change"]:
+            raise Fail(403, "Bitte zuerst das Passwort ändern.")
+
+        if path == "/api/orders" and method == "GET":
+            rows = con.execute("SELECT id,data FROM orders WHERE deleted=0 ORDER BY id")
+            return 200, [{"id": r["id"], **json.loads(r["data"])} for r in rows]
+
+        m = re.fullmatch(r"/api/orders/(a-[a-z0-9]{8})(/book|/restore|/storage|/times\.xlsx)?", path)
+        if m:
+            oid, sub = m.groups()
+            if sub == "/book" and method == "POST":
+                if user["role"] == "buchhaltung":
+                    raise Fail(403, "Die Buchhaltung kann nicht buchen.")
+                data = get_order(con, oid)
+                station, action = body.get("station"), body.get("action")
+                if station not in data["route"] or action not in ("start", "pause", "done", "reset"):
+                    raise Fail(400, "Diese Station gehört nicht zum Auftrag.")
+                if user["role"] != "admin" and user["locked"] and station != user["station"]:
+                    raise Fail(403, "Du kannst nur an deiner Station buchen.")
+                before = data["st"].get(station, {})
+                if action == "pause" and (not before.get("start") or before.get("ende")):
+                    raise Fail(400, "Diese Station läuft nicht.")
+                now = time.time()
+                entry = {"wer": user["name"],
+                         "start": None if action == "reset" else before.get("start") or int(now * 1000),
+                         "ende": int(now * 1000) if action == "done" else None,
+                         "pause": action == "pause"}
+                data["st"][station] = entry
+                if not all_done(data) and data.pop("lager", None):
+                    log(con, login, "Lagerung verworfen (Auftrag wieder offen)", data["nr"])
+                save_order(con, oid, data)
+                track_time(con, user, oid, station, action, now)
+                log(con, login, {"start": "Station gestartet", "pause": "Station pausiert", "done": "Station fertig",
+                                 "reset": "Station zurückgesetzt"}[action],
+                    data["nr"], {"station": station, "vorher": before, "nachher": entry})
+                return 200, {"ok": True}
+            if sub == "/storage" and method == "POST":
+                data = get_order(con, oid)
+                if user["role"] == "buchhaltung" or (user["role"] != "admin" and user["locked"] and user["station"] not in data["route"]):
+                    raise Fail(403, "Dafür fehlt dir die Berechtigung.")
+                if not all_done(data):
+                    raise Fail(400, "Der Auftrag ist noch nicht fertig.")
+                before, data["lager"] = data.get("lager"), clean_storage(body.get("lager"))
+                save_order(con, oid, data)
+                log(con, login, "Lagerung erfasst", data["nr"], {"vorher": before, "nachher": data["lager"]})
+                return 200, {"ok": True}
+            if sub == "/times.xlsx" and method == "GET":
+                if user["role"] not in ("admin", "buchhaltung"):
+                    raise Fail(403, "Zeiten sieht nur die Buchhaltung.")
+                data = get_order(con, oid)
+                name = re.sub(r"[^A-Za-z0-9_-]", "_", data["nr"])
+                return (200, order_workbook(con, oid, data), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        [("Content-Disposition", f'attachment; filename="Zeiten_Auftrag_{name}.xlsx"')])
+            need_office()
+            if sub == "/restore" and method == "POST":
+                row = con.execute("SELECT data FROM orders WHERE id=? AND deleted=1", (oid,)).fetchone()
+                if not row:
+                    raise Fail(404, "Auftrag nicht gefunden.")
+                data = json.loads(row["data"])
+                con.execute("UPDATE orders SET deleted=0 WHERE id=?", (oid,))
+                log(con, login, "Auftrag wiederhergestellt", data["nr"])
+                return 200, {"ok": True}
+            if sub is None and method == "PUT":
+                if con.execute("SELECT 1 FROM orders WHERE id=?", (oid,)).fetchone():
+                    raise Fail(400, "Auftrag besteht schon.")
+                data = {k: "" for k in TEXT_FIELDS} | {"express": False} | clean_fields(body)
+                if not data["kunde"]:
+                    raise Fail(400, "Der Kunde ist Pflicht.")
+                data["nr"] = next_number(con)
+                data |= {"route": clean_route(body.get("route")), "st": {}, "erstellt": int(time.time() * 1000)}
+                con.execute("INSERT INTO orders(id,data) VALUES(?,?)", (oid, json.dumps(data, ensure_ascii=False)))
+                log(con, login, "Auftrag erstellt", data["nr"], data)
+                return 200, {"ok": True}
+            if sub is None and method == "PATCH":
+                data = get_order(con, oid)
+                changes = clean_fields(body)
+                if "route" in body:
+                    changes["route"] = clean_route(body["route"])
+                diff = {k: [data.get(k), v] for k, v in changes.items() if data.get(k) != v}
+                if diff:
+                    nr = data["nr"]
+                    data |= changes
+                    if not all_done(data):
+                        data.pop("lager", None)
+                    save_order(con, oid, data)
+                    log(con, login, "Auftrag geändert", nr, diff)
+                return 200, {"ok": True}
+            if sub is None and method == "DELETE":
+                data = get_order(con, oid)
+                con.execute("UPDATE orders SET deleted=1 WHERE id=?", (oid,))
+                con.execute("UPDATE times SET stop=? WHERE order_id=? AND stop IS NULL", (time.time(), oid))
+                log(con, login, "Auftrag gelöscht", data["nr"], data)
+                return 200, {"ok": True}
+
+        if path in ("/api/times", "/api/times.csv") and method == "GET":
+            if user["role"] not in ("admin", "buchhaltung"):
+                raise Fail(403, "Zeiten sieht nur die Buchhaltung.")
+            rows = time_rows(con, urlsplit(self.path).query)
+            if path == "/api/times":
+                return 200, rows
+            stamp = lambda t: datetime.datetime.fromtimestamp(t).strftime("%d.%m.%Y %H:%M") if t else ""
+            return csv_file("Zeiten.csv", ["Auftragsnummer", "Offertennummer", "Kunde", "Station", "Mitarbeiter", "Start", "Ende", "Stunden", "Hinweis"],
+                            [[r["nr"], r["offerte"], r["kunde"], r["station"], r["name"], stamp(r["start"]), stamp(r["stop"]),
+                              "" if r["void"] or not r["stop"] else f"{r['seconds'] / 3600:.2f}",
+                              "verworfen" if r["void"] else "läuft noch" if not r["stop"] else "über 12 h, bitte prüfen" if r["seconds"] > 43200 else ""]
+                             for r in rows])
+
+        if path.startswith("/api/users") and user["role"] != "admin":
+            raise Fail(403, "Benutzer verwaltet nur der Admin.")
+        if not path.startswith("/api/users"):
+            need_office()
+        if path == "/api/log" and method == "GET":
+            rows = con.execute("SELECT ts,login,action,target,detail FROM log ORDER BY id DESC LIMIT 300")
+            return 200, [dict(r) for r in rows]
+        if path == "/api/log.csv" and method == "GET":
+            return csv_file("Protokoll.csv", ["Zeit", "Login", "Aktion", "Auftrag/Benutzer", "Details"],
+                            [list(r) for r in con.execute("SELECT ts,login,action,target,detail FROM log ORDER BY id")])
+        if path == "/api/deleted" and method == "GET":
+            rows = con.execute("SELECT id,data FROM orders WHERE deleted=1")
+            return 200, [{"id": r["id"], **json.loads(r["data"])} for r in rows]
+        if path == "/api/users" and method == "GET":
+            rows = con.execute("SELECT id,login,name,role,active,station,locked,scanmode FROM users ORDER BY login")
+            return 200, [dict(r) for r in rows]
+        if path == "/api/users" and method == "POST":
+            name = str(body.get("name", "")).strip()
+            role, station, locked = body.get("role"), body.get("station") or "", bool(body.get("locked"))
+            check_new_pw(body.get("password"))
+            create_user(con, name, role, body["password"], station, locked, body.get("scanmode", "2"))
+            log(con, login, "Benutzer erstellt", name, {"rolle": role, "station": station, "fest": locked})
+            return 200, {"ok": True}
+        m = re.fullmatch(r"/api/users/(\d+)", path)
+        if m and method == "PATCH":
+            other = con.execute("SELECT * FROM users WHERE id=?", (int(m.group(1)),)).fetchone()
+            if not other:
+                raise Fail(404, "Benutzer nicht gefunden.")
+            if other["id"] == user["id"] and ({"role", "active", "password"} & body.keys()):
+                raise Fail(400, "Rolle und Sperre des eigenen Kontos kann nur ein anderer Admin ändern.")
+            if "role" in body:
+                if body["role"] not in ROLES:
+                    raise Fail(400, "Unbekannte Rolle.")
+                con.execute("UPDATE users SET role=? WHERE id=?", (body["role"], other["id"]))
+                log(con, login, "Rolle geändert", other["name"], {"rolle": [other["role"], body["role"]]})
+            if "scanmode" in body:
+                if body["scanmode"] not in SCANMODES:
+                    raise Fail(400, "Unbekannte Scan-Einstellung.")
+                con.execute("UPDATE users SET scanmode=? WHERE id=?", (body["scanmode"], other["id"]))
+                if other["id"] != user["id"]:
+                    con.execute("DELETE FROM sessions WHERE user_id=?", (other["id"],))
+                log(con, login, "Scan-Einstellung geändert", other["name"], {"beim_scannen": [other["scanmode"], body["scanmode"]]})
+            if "station" in body or "locked" in body:
+                station = body.get("station", other["station"]) or ""
+                locked = check_station(station, bool(body.get("locked", other["locked"])))
+                con.execute("UPDATE users SET station=?, locked=? WHERE id=?", (station, locked, other["id"]))
+                if other["id"] != user["id"]:
+                    con.execute("DELETE FROM sessions WHERE user_id=?", (other["id"],))  # applies immediately
+                log(con, login, "Station geändert", other["name"], {"station": [other["station"], station], "fest": bool(locked)})
+            if "active" in body:
+                con.execute("UPDATE users SET active=? WHERE id=?", (int(bool(body["active"])), other["id"]))
+                con.execute("DELETE FROM sessions WHERE user_id=?", (other["id"],))
+                log(con, login, "Benutzer aktiviert" if body["active"] else "Benutzer gesperrt", other["name"])
+            if "password" in body:
+                check_new_pw(body["password"])
+                set_password(con, other["id"], body["password"], 1)
+                log(con, login, "Passwort zurückgesetzt", other["name"])
+            return 200, {"ok": True}
+        raise Fail(404, "Nicht gefunden.")
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    context = None
+    local_only = False
+
+    def verify_request(self, request, address):
+        # Home network mode has no encryption: never answer an address from the internet.
+        return not self.local_only or ipaddress.ip_address(address[0]).is_private
+
+    def finish_request(self, request, address):
+        # TLS handshake in the worker thread so one slow client cannot block the others.
+        if self.context:
+            request.settimeout(30)
+            try:
+                request = self.context.wrap_socket(request, server_side=True)
+            except (ssl.SSLError, OSError):
+                return
+        super().finish_request(request, address)
+
+
+def lan_address():
+    # A UDP "connect" sends nothing; it only shows which own address leads into the network.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))
+            address = s.getsockname()[0]
+        except OSError:
+            return None
+    return None if address.startswith(("127.", "0.")) else address
+
+
+def start(args):
+    if args.heimnetz and (args.cert or args.key or args.proxy or args.test):
+        sys.exit("--heimnetz wird allein verwendet, ohne --test, --proxy, --cert oder --key.")
+    if bool(args.cert) != bool(args.key):
+        sys.exit("--cert und --key gehören zusammen.")
+    if not (args.cert or args.proxy or args.test or args.heimnetz):
+        sys.exit("Ohne HTTPS startet der Server nicht. Nutze --cert/--key, --proxy oder zum Ausprobieren --test.")
+    host = "127.0.0.1" if (args.proxy or args.test) and not args.cert else args.host
+    port = args.port or (8443 if args.cert else 8080)
+    init_db()
+    with database() as con:
+        if not con.execute("SELECT 1 FROM users").fetchone():
+            password = secrets.token_urlsafe(12)
+            create_user(con, "Admin", "admin", password)
+            log(con, "konsole", "Benutzer erstellt", "admin")
+            print(f"\nErster Start. Anmelden mit  Login: admin  Passwort: {password}\n(wird nur jetzt angezeigt)\n", flush=True)
+    Handler.secure = not (args.heimnetz or (args.test and not args.cert))
+    server = Server((host, port), Handler)
+    server.local_only = args.heimnetz
+    if args.cert:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(args.cert, args.key)
+        server.context = context
+    threading.Thread(target=backup_loop, args=(args.backup_kopie,), daemon=True).start()
+    if args.heimnetz:
+        address = lan_address()
+        print("\nHeimnetz-Testmodus: unverschlüsselt, nur zu Hause und mit Testdaten verwenden.")
+        print(f"Auf dem PC und auf dem Handy diese Adresse öffnen:  http://{address or '<IP-Adresse dieses PCs>'}:{port}")
+        print("Beenden mit Ctrl + C.\n", flush=True)
+    else:
+        print(f"Läuft auf {'https' if args.cert else 'http'}://{host}:{port}", flush=True)
+    server.serve_forever()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("befehl", choices=["start", "backup", "pruefen", "wiederherstellen", "passwort", "scanner-laden"])
+    p.add_argument("wert", nargs="?")
+    p.add_argument("--host", default="0.0.0.0")
+    p.add_argument("--port", type=int)
+    p.add_argument("--cert")
+    p.add_argument("--key")
+    p.add_argument("--proxy", action="store_true")
+    p.add_argument("--test", action="store_true")
+    p.add_argument("--heimnetz", action="store_true")
+    p.add_argument("--backup-kopie", help="zweiter Ablageort für Backups, z. B. Netzlaufwerk")
+    args = p.parse_args()
+
+    if args.befehl == "start":
+        start(args)
+    elif args.befehl == "backup":
+        init_db()
+        print("Backup erstellt und geprüft:", backup(args.backup_kopie))
+    elif args.befehl == "pruefen":
+        files = [Path(args.wert)] if args.wert else sorted(BACKUPS.glob("auftraege-*.db"))[-1:]
+        if not files:
+            sys.exit("Kein Backup gefunden.")
+        c = verify(files[0])
+        print(f"{files[0].name} lässt sich wiederherstellen: {c['orders']} Aufträge, {c['users']} Benutzer, {c['log']} Protokolleinträge.")
+    elif args.befehl == "wiederherstellen":
+        if not args.wert or not Path(args.wert).is_file():
+            sys.exit("Backup-Datei angeben.")
+        counts, safety = restore(args.wert)
+        print(f"Wiederhergestellt: {counts['orders']} Aufträge. Vorheriger Stand liegt in {safety}")
+    elif args.befehl == "passwort":
+        init_db()
+        password = secrets.token_urlsafe(12)
+        with database() as con:
+            user = con.execute("SELECT id FROM users WHERE login=?", ((args.wert or "").casefold(),)).fetchone()
+            if not user:
+                sys.exit("Login nicht gefunden.")
+            set_password(con, user["id"], password, 1)
+            con.execute("UPDATE users SET active=1 WHERE id=?", (user["id"],))
+            log(con, "konsole", "Passwort zurückgesetzt", args.wert)
+        print("Neues Einmal-Passwort:", password)
+    else:
+        import urllib.request
+        url = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"
+        with urllib.request.urlopen(url, timeout=30) as response:
+            (STATIC / "jsQR.js").write_bytes(response.read())
+        print("Kamera-Scanner gespeichert.")
+
+
+if __name__ == "__main__":
+    main()

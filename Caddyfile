@@ -1,0 +1,11 @@
+# Beispiel für Betrieb mit eigener Domain. Caddy holt und erneuert das Zertifikat selbst.
+# Domain anpassen, dann:  caddy run    (und separat:  python3 server.py start --proxy)
+auftraege.meine-firma.ch {
+	reverse_proxy 127.0.0.1:8080
+}
+
+# Nur im Firmennetz (eigenes Zertifikat; dessen Stammzertifikat muss auf jedem Gerät installiert werden):
+# auftraege.lan {
+# 	tls internal
+# 	reverse_proxy 127.0.0.1:8080
+# }

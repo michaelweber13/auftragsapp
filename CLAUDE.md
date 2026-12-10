@@ -1,0 +1,53 @@
+# Auftragstracker Metallbau
+
+Privates Testprojekt: Web-App, mit der eine Metallbaufirma ihre Aufträge durch die Werkstatt-Stationen verfolgt.
+Mit mir (Michael) bitte auf Deutsch sprechen, Schweizer Schreibweise (kein ß). Alle Texte in der App ebenso.
+Ich bin kein Programmierer: Änderungen kurz und verständlich erklären.
+
+## Aufbau
+- `server.py` – der ganze Server, **nur Python-Standardbibliothek** (Python 3.10+), keine Pakete installieren.
+  HTTP-Server, SQLite, Logins, Rollen, Backups, Excel-Export (xlsx von Hand gebaut).
+- `static/` – Oberfläche (PWA, kein Build-Schritt)
+  - `index.html`, `style.css`, `manifest.webmanifest`, Icons
+  - `app.js` – Oberfläche/Logik
+  - `server-client.js` – Aufrufe an `/api/...`
+  - `qr.js` – QR-Codes erzeugen; `jsQR.js` – QR-Codes lesen (fremde Bibliothek, nicht ändern; wird mit `scanner-laden` geholt)
+- `daten/` – `auftraege.db` (SQLite) und `backups/`. **Echte Daten: nie löschen, nie überschreiben, nicht ins Git.**
+  Pfad lässt sich mit der Umgebungsvariable `AUFTRAG_DATEN` ändern – für Experimente einen eigenen Datenordner nehmen.
+- `ANLEITUNG.md` – Anleitung für Benutzer. Bei Änderungen am Verhalten mit nachführen.
+- `Caddyfile` – Beispiel für HTTPS mit Caddy.
+
+Datenbank-Tabellen: `users`, `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung).
+Neue Spalten nur über `migrate()` in `server.py`, damit bestehende Datenbanken weiter funktionieren.
+
+## Starten (Windows: `python` statt `python3`)
+    python server.py scanner-laden        # einmalig, braucht Internet
+    python server.py start --test         # nur dieser PC, http://127.0.0.1:8080
+    python server.py start --heimnetz     # PC + Handy im WLAN, unverschlüsselt, nur Testdaten
+    python server.py pruefen              # Backup probeweise wiederherstellen
+    python server.py passwort admin       # neues Einmal-Passwort
+
+Zum Testen eigener Änderungen: `AUFTRAG_DATEN` auf einen temporären Ordner setzen und `--test` mit anderem `--port` verwenden.
+Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder `--proxy`) – so lassen.
+
+## Fachliche Regeln
+- Stationen in Standardreihenfolge: Lasern, Scheren, Kanten, Walzen, Entgraten, Sägen, Schweissen, Bohren/Senken, Gewindeschneiden
+- Rollen: Admin, Büro, Werkstatt, Buchhaltung (Rechte-Tabelle in `ANLEITUNG.md`, Abschnitt 4)
+- Auftragsnummer fortlaufend automatisch (höchste + 1), nicht änderbar
+- Zeiterfassung: Start, Pause, Weiter, Fertig; Zeit zählt für die Person, die gestartet/fortgesetzt hat
+- Scan-Verhalten pro Benutzer, stellt nur der Admin um
+- Excel pro Auftrag: alle Stationen, auf Minuten gerundet
+- Nach der letzten Station: Lagerort (Halle 1, Halle 2, Kleinteile H1, Kleinteile H2, Draussen),
+  Verpackung (Paletten, Palette klein, Verschlag, Schachtel, Lose, Auf Holz), Anzahl;
+  bei Verschlag und Auf Holz zusätzlich Masse in m
+- Jede Anmeldung und Änderung kommt ins Protokoll; Sicherheit (Passwort-Hashing, Sperre nach Fehlversuchen, Sessions 12 h) nicht abschwächen
+
+## Andere Versionen (getrennte Daten, nicht in diesem Ordner)
+- PHP-Version (`index.html` + `api.php`): zurückgestellt, das Hosting von webermichael.ch führt kein PHP aus
+- Tracker als Claude-Artefakt: https://claude.ai/artifact/MDEpuXdgY7cECPm25RUfeJ
+- Testanleitung: https://claude.ai/artifact/65T4TF1pCxfGUspkN66kcU
+
+## Offen
+- Heimnetz-Modus mit echtem Handy testen (Foto-Scan)
+- Zeiten nachträglich korrigieren können (fehlt noch; muss ins Protokoll)
+- Vor echtem Firmeneinsatz: HTTPS einrichten, Prüfung durch IT
