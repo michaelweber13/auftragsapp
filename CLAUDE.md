@@ -17,7 +17,7 @@ Ich bin kein Programmierer: Änderungen kurz und verständlich erklären.
 - `ANLEITUNG.md` – Anleitung für Benutzer. Bei Änderungen am Verhalten mit nachführen.
 - `Caddyfile` – Beispiel für HTTPS mit Caddy.
 
-Datenbank-Tabellen: `users`, `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung).
+Datenbank-Tabellen: `users` (`station` = Standard, `stations` = feste Stationen bei `locked`), `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung).
 Neue Spalten nur über `migrate()` in `server.py`, damit bestehende Datenbanken weiter funktionieren.
 
 ## Starten (Windows: `python` statt `python3`)

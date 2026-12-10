@@ -59,3 +59,22 @@ video{width:100%;border-radius:4px;background:#000}
 .entry{border-top:1px solid var(--line);padding-top:8px;overflow-wrap:anywhere}
 a.btn{align-self:flex-start;text-decoration:none}
 dialog form>*+*{margin-top:10px}
+dialog .dhead{position:sticky;top:-16px;margin:-16px -16px 0;padding:16px;background:var(--surface);border-bottom:1px solid var(--line);z-index:2;display:flex;gap:8px;align-items:center}
+dialog:has(table.times){width:min(980px,96vw)}
+.tablebox{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{text-align:left;font-size:13px;color:var(--muted);font-weight:600;border-bottom:2px solid var(--line);padding:6px 8px;white-space:nowrap}
+td{border-bottom:1px solid var(--line);padding:6px 8px;vertical-align:middle}
+td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+th:last-child{text-align:right}
+table.times>tbody>tr.order-line{cursor:pointer}
+table.times>tbody>tr.order-line:hover,table.times>tbody>tr.open{background:var(--bg)}
+table.times>tbody>tr.order-line td.nr{font-weight:700;white-space:nowrap}
+tr.detail>td{background:var(--bg);padding:10px}
+tr.detail table{background:var(--surface)}
+tr.detail td button{min-height:34px;padding:4px 10px}
+.stack{display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.stack>.tablebox{width:100%}
+.entry.row>.panel{flex-basis:100%}
+label.check.std{font-size:14px;color:var(--muted);flex:0 0 auto}
+dialog .dhead h2{flex:1}

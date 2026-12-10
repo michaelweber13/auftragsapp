@@ -159,20 +159,21 @@ function routeEditor(list){
 
 // Without an order the form creates a new one, with an order it edits that one.
 function renderForm(v, old){
-  const picked = [];
+  const picked = old ? [...route(old)] : [];
   const field = (name,label,type,req) => el("label",{}, label, el("input",{name,type,required:!!req,id:"f-"+name, value:old?.[name] || "", ...(type === "number" ? {min:1} : {})}));
   const form = el("form",{id:"newform",className:"panel"},
     el("h2",{textContent: old ? `Auftrag ${old.nr} bearbeiten` : "Neuer Auftrag"}),
     !old && el("span",{className:"muted",textContent:"Die Auftragsnummer wird beim Speichern automatisch vergeben."}),
     el("div",{className:"grid"}, field("offerte","Offertennummer","text"), field("kunde","Kunde","text",true), field("beschrieb","Beschrieb","text"), field("menge","Stückzahl","number"), field("termin","Liefertermin","date")),
     el("label",{className:"check"}, el("input",{type:"checkbox",name:"express",id:"f-express",checked:!!old?.express}), "Express"),
-    !old && routeEditor(picked),
+    old && el("b",{textContent:"Stationen"}),
+    routeEditor(picked),
     el("div",{className:"row"}, el("button",{className:"primary",textContent: old ? "Änderungen speichern" : "Auftrag speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => old ? go("order",old.id) : go("list")})));
   form.onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(form), r = [...picked];
     if (!db) return say("Speichern ist hier nicht möglich.");
-    if (!old && !r.length) return say("Wähle mindestens eine Station.");
+    if (!r.length) return say("Wähle mindestens eine Station.");
     const get = k => String(f.get(k) || "").trim();
     const fields = {offerte:get("offerte"),express:f.has("express"),kunde:get("kunde"),beschrieb:get("beschrieb"),menge:get("menge"),termin:get("termin")};
     const id = old ? old.id : "a-" + Math.random().toString(36).slice(2,10).padEnd(8,"0");
@@ -180,7 +181,8 @@ function renderForm(v, old){
     const btn = e.submitter; btn.disabled = true;
     try {
       if (old) {
-        // Only the form fields: bookings made in the meantime stay.
+        // Only the form fields and the route: bookings made in the meantime stay.
+        if (r.join() !== route(old).join()) fields.route = r;
         await ref.update(fields);
         const reprint = fields.kunde !== old.kunde || fields.express !== !!old.express;
         go("order",id); say(reprint ? "Gespeichert. Bitte die Etikette neu drucken." : "Gespeichert");

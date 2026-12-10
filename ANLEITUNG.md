@@ -49,13 +49,16 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 
 - **Station fest:** Die Person sieht und bucht nur an dieser Station. Ändern kann das nur der Admin.
 - **Ohne Häkchen:** Die Station ist nur der Startwert nach dem Anmelden und kann gewechselt werden.
+- **Mehrere feste Stationen:** In der Benutzerliste auf die Stationen der Person klicken, «Fest zugeteilt»
+  ankreuzen, die Stationen ankreuzen und eine davon als «Standard» wählen. Nach dem Anmelden steht die Person
+  auf der Standard-Station und kann zwischen ihren Stationen wechseln, aber nur dort buchen.
 
 | | Admin | Büro | Werkstatt | Buchhaltung |
 |---|---|---|---|---|
 | Aufträge sehen und suchen | ja | ja | ja | ja |
 | Buchen (Start, Pause, Fertig) | ja | ja | ja | nein |
 | Erfassen, ändern, löschen, Protokoll | ja | ja | nein | nein |
-| Zeiten ansehen | ja | nein | nein | ja |
+| Zeiten ansehen | ja (alle) | nein | nein | ja (nur fertige Aufträge) |
 | Zeiten korrigieren | ja | nein | nein | ja |
 | Benutzer und Stationen verwalten | ja | nein | nein | nein |
 
@@ -68,6 +71,10 @@ Die Zeit zählt für die Person, die gestartet bzw. fortgesetzt hat. Pausen müs
 sonst läuft die Zeit weiter (auch über Nacht). «1 Scan = Fertig» erfasst keine Zeit.
 «Zurücksetzen» nimmt die Zeit aus dem Total; sie bleibt als «verworfen» sichtbar.
 
+Unter **«Zeiten»** steht pro Auftrag eine Zeile mit dem Total; ein Klick darauf zeigt die Stunden pro Station
+und alle Einträge. Das Suchfeld oben findet Auftrag, Offerte, Kunde, Mitarbeiter und Station. Die Buchhaltung
+sieht nur fertige Aufträge (alle Stationen fertig und Lagerort erfasst); der Admin kann umschalten.
+
 **Zeiten korrigieren** (Admin und Buchhaltung): unter «Zeiten» beim Eintrag auf «Korrigieren», Start und Ende
 anpassen und einen Grund angeben. Alte und neue Zeit und der Grund kommen ins Protokoll, der Eintrag ist danach
 als «korrigiert» markiert (auch in der Excel-Datei). Bekommt eine noch laufende Zeit ein Ende (z. B. Pause
@@ -76,6 +83,7 @@ Verworfene Zeiten lassen sich nicht korrigieren.
 
 ## Auftragsnummer, Scannen, Lagerung
 - Die Auftragsnummer wird fortlaufend vergeben (höchste bisherige Zahl + 1) und kann nicht geändert werden.
+- Bei «Auftrag bearbeiten» lassen sich auch die Stationen und ihre Reihenfolge ändern.
 - Was beim Scannen passiert, stellt der Admin pro Benutzer unter «Benutzer» ein. Die Auswahl «Beim Scannen» sieht nur der Admin.
 - Nach der letzten Station öffnet sich die Lager-Seite. Ohne Angabe bleibt der Auftrag bei den laufenden («Lagerort fehlt»).
 - Zeiterfassung pro Auftrag als Excel: beim Auftrag oder unter «Zeiten» (Admin und Buchhaltung).

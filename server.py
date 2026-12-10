@@ -106,6 +106,10 @@ def migrate(con):
         # So far "buero" managed the users. The first such account becomes the admin.
         con.execute("UPDATE users SET role='admin' WHERE id=(SELECT id FROM users WHERE role='buero' AND active=1 "
                     "ORDER BY login!='admin', id LIMIT 1)")
+    if "stations" not in columns:
+        # Several fixed stations per user; so far there was only one.
+        con.execute("ALTER TABLE users ADD COLUMN stations TEXT NOT NULL DEFAULT ''")
+        con.execute("UPDATE users SET stations=station WHERE locked=1")
     if "edited" not in [r["name"] for r in con.execute("PRAGMA table_info(times)")]:
         con.execute("ALTER TABLE times ADD COLUMN edited INTEGER NOT NULL DEFAULT 0")
 
@@ -168,8 +172,15 @@ def correct_time(con, login, entry_id, body):
                                             "nachher": [stamp(start), stamp(stop) or "läuft"]})
 
 
-def time_rows(con, query):
+def finished(data):
+    """All stations done and the storage recorded."""
+    return bool(data.get("route")) and all_done(data) and bool(data.get("lager"))
+
+
+def time_rows(con, query, status=None):
+    """status: "fertig" only finished orders, "laufend" only unfinished ones, otherwise all."""
     params = parse_qs(query)
+    status = status or params.get("status", [""])[0]
     def day(key, add):
         value = params.get(key, [""])[0]
         if not value:
@@ -186,7 +197,10 @@ def time_rows(con, query):
         if (first and r["start"] < first) or (end and r["start"] >= end):
             continue
         o = orders.get(r["order_id"], {})
-        out.append({"entry": r["id"], "edited": bool(r["edited"]), "id": "" if r["order_id"] in deleted else r["order_id"], "nr": o.get("nr", ""), "offerte": o.get("offerte", ""), "kunde": o.get("kunde", ""),
+        done = r["order_id"] not in deleted and finished(o)
+        if (status == "fertig" and not done) or (status == "laufend" and (done or r["order_id"] in deleted)):
+            continue
+        out.append({"finished": done, "entry": r["id"], "edited": bool(r["edited"]), "id": "" if r["order_id"] in deleted else r["order_id"], "nr": o.get("nr", ""), "offerte": o.get("offerte", ""), "kunde": o.get("kunde", ""),
                     "station": STATION_NAMES.get(r["station"], r["station"]), "name": r["name"], "start": r["start"],
                     "stop": r["stop"], "seconds": (r["stop"] or time.time()) - r["start"], "void": bool(r["void"])})
     return out
@@ -224,24 +238,39 @@ def set_password(con, user_id, password, must_change):
     con.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
 
 
-def check_station(station, locked):
+def check_stations(station, stations, locked):
+    """station: the default after signing in. stations: the fixed ones, used when locked. Returns the values to store."""
+    if not isinstance(stations, list) or any(k not in STATIONS for k in stations) or len(set(stations)) != len(stations):
+        raise Fail(400, "Unbekannte Station.")
     if station and station not in STATIONS:
         raise Fail(400, "Unbekannte Station.")
-    if locked and not station:
-        raise Fail(400, "Für eine feste Zuteilung zuerst eine Station wählen.")
-    return int(locked)
+    if locked:
+        if not stations:
+            raise Fail(400, "Für eine feste Zuteilung mindestens eine Station wählen.")
+        if station not in stations:
+            station = stations[0]
+    stations = [k for k in STATIONS if k in stations]   # standard order
+    return station, ",".join(stations), int(bool(locked))
 
 
-def create_user(con, name, role, password, station="", locked=False, scanmode="2"):
+def allowed_stations(user):
+    """The stations a user may book at, or None for all."""
+    if user["role"] == "admin" or not user["locked"]:
+        return None
+    return [k for k in (user["stations"] or user["station"]).split(",") if k in STATIONS]
+
+
+def create_user(con, name, role, password, station="", locked=False, scanmode="2", stations=None):
     if not re.fullmatch(r"[\w .'-]{2,40}", name):
         raise Fail(400, "Name: 2 bis 40 Zeichen, Buchstaben, Zahlen, Leerzeichen, Punkt, Strich.")
     login = name.casefold()
-    locked = check_station(station, locked)
+    station, stations, locked = check_stations(station, [station] if stations is None and station else stations or [], locked)
     if role not in ROLES or scanmode not in SCANMODES:
         raise Fail(400, "Unbekannte Rolle oder Scan-Einstellung.")
     if con.execute("SELECT 1 FROM users WHERE login=?", (login,)).fetchone():
         raise Fail(400, "Diesen Namen gibt es schon.")
-    cur = con.execute("INSERT INTO users(login,name,role,salt,hash,station,locked,scanmode) VALUES(?,?,?,?,?,?,?,?)", (login, name, role, b"", b"", station, locked, scanmode))
+    cur = con.execute("INSERT INTO users(login,name,role,salt,hash,station,stations,locked,scanmode) VALUES(?,?,?,?,?,?,?,?,?)",
+                      (login, name, role, b"", b"", station, stations, locked, scanmode))
     set_password(con, cur.lastrowid, password, 1)
 
 
@@ -609,7 +638,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/me" and method == "GET":
             return 200, {"login": login, "name": user["name"], "role": user["role"], "mustChange": bool(user["must_change"]),
-                         "station": user["station"], "scanmode": user["scanmode"], "locked": bool(user["locked"]) and user["role"] != "admin"}
+                         "station": user["station"], "scanmode": user["scanmode"], "locked": allowed_stations(user) is not None,
+                         "stations": allowed_stations(user) or []}
         if path == "/api/logout" and method == "POST":
             con.execute("DELETE FROM sessions WHERE token=?", (self.token_hash(),))
             log(con, login, "Abgemeldet")
@@ -640,8 +670,8 @@ class Handler(BaseHTTPRequestHandler):
                 station, action = body.get("station"), body.get("action")
                 if station not in data["route"] or action not in ("start", "pause", "done", "reset"):
                     raise Fail(400, "Diese Station gehört nicht zum Auftrag.")
-                if user["role"] != "admin" and user["locked"] and station != user["station"]:
-                    raise Fail(403, "Du kannst nur an deiner Station buchen.")
+                if allowed_stations(user) is not None and station not in allowed_stations(user):
+                    raise Fail(403, "Du kannst nur an deinen Stationen buchen.")
                 before = data["st"].get(station, {})
                 if action == "pause" and (not before.get("start") or before.get("ende")):
                     raise Fail(400, "Diese Station läuft nicht.")
@@ -661,7 +691,7 @@ class Handler(BaseHTTPRequestHandler):
                 return 200, {"ok": True}
             if sub == "/storage" and method == "POST":
                 data = get_order(con, oid)
-                if user["role"] == "buchhaltung" or (user["role"] != "admin" and user["locked"] and user["station"] not in data["route"]):
+                if user["role"] == "buchhaltung" or (allowed_stations(user) is not None and not set(allowed_stations(user)) & set(data["route"])):
                     raise Fail(403, "Dafür fehlt dir die Berechtigung.")
                 if not all_done(data):
                     raise Fail(400, "Der Auftrag ist noch nicht fertig.")
@@ -720,7 +750,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/times", "/api/times.csv") and method == "GET":
             if user["role"] not in ("admin", "buchhaltung"):
                 raise Fail(403, "Zeiten sieht nur die Buchhaltung.")
-            rows = time_rows(con, urlsplit(self.path).query)
+            # Accounting only sees finished orders.
+            rows = time_rows(con, urlsplit(self.path).query, "fertig" if user["role"] == "buchhaltung" else None)
             if path == "/api/times":
                 return 200, rows
             return csv_file("Zeiten.csv", ["Auftragsnummer", "Offertennummer", "Kunde", "Station", "Mitarbeiter", "Start", "Ende", "Stunden", "Hinweis"],
@@ -751,8 +782,8 @@ class Handler(BaseHTTPRequestHandler):
             rows = con.execute("SELECT id,data FROM orders WHERE deleted=1")
             return 200, [{"id": r["id"], **json.loads(r["data"])} for r in rows]
         if path == "/api/users" and method == "GET":
-            rows = con.execute("SELECT id,login,name,role,active,station,locked,scanmode FROM users ORDER BY login")
-            return 200, [dict(r) for r in rows]
+            rows = con.execute("SELECT id,login,name,role,active,station,stations,locked,scanmode FROM users ORDER BY login")
+            return 200, [dict(r) | {"stations": [k for k in r["stations"].split(",") if k]} for r in rows]
         if path == "/api/users" and method == "POST":
             name = str(body.get("name", "")).strip()
             role, station, locked = body.get("role"), body.get("station") or "", bool(body.get("locked"))
@@ -779,13 +810,15 @@ class Handler(BaseHTTPRequestHandler):
                 if other["id"] != user["id"]:
                     con.execute("DELETE FROM sessions WHERE user_id=?", (other["id"],))
                 log(con, login, "Scan-Einstellung geändert", other["name"], {"beim_scannen": [other["scanmode"], body["scanmode"]]})
-            if "station" in body or "locked" in body:
-                station = body.get("station", other["station"]) or ""
-                locked = check_station(station, bool(body.get("locked", other["locked"])))
-                con.execute("UPDATE users SET station=?, locked=? WHERE id=?", (station, locked, other["id"]))
+            if {"station", "stations", "locked"} & body.keys():
+                old = [k for k in other["stations"].split(",") if k]
+                station, stations, locked = check_stations(body.get("station", other["station"]) or "", body.get("stations", old),
+                                                           bool(body.get("locked", other["locked"])))
+                con.execute("UPDATE users SET station=?, stations=?, locked=? WHERE id=?", (station, stations, locked, other["id"]))
                 if other["id"] != user["id"]:
                     con.execute("DELETE FROM sessions WHERE user_id=?", (other["id"],))  # applies immediately
-                log(con, login, "Station geändert", other["name"], {"station": [other["station"], station], "fest": bool(locked)})
+                log(con, login, "Station geändert", other["name"], {"standard": [other["station"], station], "feste_stationen": [other["stations"], stations],
+                                                                    "fest": [bool(other["locked"]), bool(locked)]})
             if "active" in body:
                 con.execute("UPDATE users SET active=? WHERE id=?", (int(bool(body["active"])), other["id"]))
                 con.execute("DELETE FROM sessions WHERE user_id=?", (other["id"],))

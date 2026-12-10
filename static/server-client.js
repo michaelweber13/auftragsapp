@@ -16,7 +16,9 @@
   }
 
   function dialog(title, closable, ...content){
-    const d = el("dialog", {}, el("h2",{textContent:title}), ...content, closable && el("button",{type:"button",textContent:"Schliessen",onclick:() => d.close()}));
+    // The close button stays at the top, also when scrolling through a long list.
+    const d = el("dialog", {}, el("div",{className:"dhead"}, el("h2",{className:"grow",textContent:title}),
+      closable && el("button",{type:"button",textContent:"✕ Schliessen",onclick:() => d.close()})), ...content);
     d.addEventListener("close", () => d.remove());
     if (!closable) {
       // The key itself is stopped too: Chrome closes a dialog on a second Escape despite "cancel".
@@ -52,6 +54,36 @@
   const SCAN = [["2","Scan: Start, dann Fertig"],["1","Scan: gleich Fertig"],["","Scan: nur öffnen"]];
   const fixed = (checked, onchange) => { const box = el("input",{type:"checkbox",checked,onchange}); return [box, el("label",{className:"check"}, box, "Station fest")]; };
 
+  const stationSummary = u => u.locked && u.role !== "admin"
+    ? "Fest: " + u.stations.map(k => NAME[k] + (u.stations.length > 1 && k === u.station ? " (Standard)" : "")).join(", ")
+    : u.station ? "Start: " + NAME[u.station] : "Keine Station";
+
+  // Several fixed stations, one of them the default after signing in.
+  function stationEditor(u, patch){
+    const fest = el("input",{type:"checkbox",checked:!!u.locked});
+    const picks = STATIONS.map(([k,n]) => {
+      const box = el("input",{type:"checkbox",checked:u.stations.includes(k) || (!u.stations.length && u.station === k),ariaLabel:n + " zugeteilt"});
+      const std = el("input",{type:"radio",name:"std-" + u.id,value:k,checked:u.station === k,ariaLabel:n + " als Standard"});
+      box.onchange = () => { if (box.checked && !picks.some(p => p.std.checked)) std.checked = true; };
+      std.onchange = () => { if (fest.checked) box.checked = true; };
+      return {k, box, std, line: el("div",{className:"pos"}, el("label",{className:"check"}, box, n), el("label",{className:"check std"}, std, "Standard"))};
+    });
+    const none = el("input",{type:"radio",name:"std-" + u.id,value:"",checked:!u.station});
+    const sync = () => picks.forEach(p => { p.box.disabled = !fest.checked; });
+    fest.onchange = sync; sync();
+    const box = el("div",{className:"panel",hidden:true},
+      el("b",{textContent:"Stationen von " + u.name}),
+      el("label",{className:"check"}, fest, "Fest zugeteilt: nur an diesen Stationen buchen"),
+      el("span",{className:"muted",textContent:"Ohne Häkchen kann die Person die Station frei wählen; «Standard» ist dann nur der Startwert nach dem Anmelden."}),
+      ...picks.map(p => p.line),
+      el("label",{className:"check std"}, none, "Kein Standard"),
+      el("div",{className:"row"},
+        el("button",{type:"button",className:"primary",textContent:"Stationen speichern",onclick:() => patch({
+          locked:fest.checked, stations:picks.filter(p => p.box.checked).map(p => p.k), station:picks.find(p => p.std.checked)?.k || ""})}),
+        el("button",{type:"button",textContent:"Abbrechen",onclick:() => { box.hidden = true; }})));
+    return box;
+  }
+
   async function showUsers(){
     const users = await api("GET","/api/users");
     let d;
@@ -70,15 +102,15 @@
     add.onsubmit = e => { e.preventDefault(); send("POST","/api/users",{name:name.value,password:password.value,role:role.value,station:station.value,locked:lock.checked,scanmode:scan.value}); };
     d = dialog("Benutzer", true, add, error, ...users.map(u => {
       const own = u.login === me.login, patch = body => send("PATCH","/api/users/"+u.id, body);
-      const st = select("Station von " + u.name, stations(), u.station, () => patch({station:st.value, locked: !!st.value && box.checked}));
-      const [box, boxLabel] = fixed(!!u.locked, () => patch({station:st.value, locked:box.checked}));
+      const editor = stationEditor(u, patch);
+      const where = el("button",{type:"button",className:"grow",title:"Stationen ändern",textContent:stationSummary(u),onclick:() => { editor.hidden = !editor.hidden; }});
       const pw = el("input",{type:"password",placeholder:"Neues Passwort",ariaLabel:"Neues Passwort für " + u.name,autocomplete:"new-password"});
       return el("div",{className:"entry row"},
         el("b",{className:"grow",textContent:u.name + (u.active ? "" : " (gesperrt)")}),
         own ? el("span",{textContent:ROLE[u.role]}) : select("Rolle von " + u.name, Object.entries(ROLE), u.role, e => patch({role:e.target.value})),
-        st, boxLabel, select("Beim Scannen für " + u.name, SCAN, u.scanmode, e => patch({scanmode:e.target.value})),
+        where, select("Beim Scannen für " + u.name, SCAN, u.scanmode, e => patch({scanmode:e.target.value})),
         !own && pw, !own && el("button",{textContent:"Passwort setzen",onclick:() => patch({password:pw.value})}),
-        !own && el("button",{textContent: u.active ? "Sperren" : "Entsperren",onclick:() => patch({active:!u.active})}));
+        !own && el("button",{textContent: u.active ? "Sperren" : "Entsperren",onclick:() => patch({active:!u.active})}), editor);
     }));
   }
 
@@ -134,65 +166,99 @@
 
   // ---- times, for accounting ----
   const hours = s => { const m = Math.round(s/60); return `${Math.floor(m/60)}:${String(m%60).padStart(2,"0")} h`; };
-  const when = t => new Date(t*1000).toLocaleString("de-CH",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
+  const when = t => new Date(t*1000).toLocaleString("de-CH",{day:"2-digit",month:"2-digit",year:"2-digit",hour:"2-digit",minute:"2-digit"});
+  const cell = (text, className) => el("td",{textContent:text, className:className || ""});
+  const table = (head, rows, className) => el("div",{className:"tablebox"}, el("table",{className:className || ""},
+    el("thead",{}, el("tr",{}, ...head.map(h => el("th",{textContent:h})))), el("tbody",{}, ...rows)));
 
   function showTimes(){
-    const from = el("input",{type:"date",id:"zvon"}), to = el("input",{type:"date",id:"zbis"});
-    const search = el("input",{type:"search",placeholder:"Auftrag, Offerte, Kunde, Mitarbeiter",ariaLabel:"Zeiten durchsuchen"});
-    const link = el("a",{textContent:"Als Excel-Datei (CSV) herunterladen, ganzer Zeitraum"}), box = el("div");
+    const accounting = me.role === "buchhaltung";
+    const search = el("input",{type:"search",className:"grow",placeholder:"Suchen: Auftrag, Offerte, Kunde, Mitarbeiter, Station",ariaLabel:"Zeiten durchsuchen"});
+    const from = el("input",{type:"date",ariaLabel:"Von"}), to = el("input",{type:"date",ariaLabel:"Bis"});
+    const status = accounting ? null : select("Welche Aufträge", [["fertig","Fertige Aufträge"],["laufend","Laufende Aufträge"],["","Alle Aufträge"]], "fertig", () => load());
+    const link = el("a",{className:"btn",textContent:"Als Excel-Datei (CSV)"}), summary = el("p",{className:"muted"}), box = el("div");
+    const opened = new Set();
     let rows = [];
+    const sum = list => list.reduce((n,r) => n + (r.void ? 0 : r.seconds), 0);
+
     function draw(){
       const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
       const groups = new Map();
       for (const r of rows) {
-        const text = [r.nr,r.offerte,r.kunde,r.name,r.station].join(" ").toLowerCase();
-        if (!words.every(w => text.includes(w))) continue;
         const key = r.nr + "\u0000" + r.kunde;
         (groups.get(key) || groups.set(key,[]).get(key)).push(r);
       }
-      const sum = list => list.reduce((n,r) => n + (r.void ? 0 : r.seconds), 0);
-      // Groups that are open stay open after reloading.
-      const opened = new Set([...box.querySelectorAll("details[open]")].map(d => d.dataset.key));
-      box.replaceChildren(el("p",{textContent: groups.size ? "Total: " + hours(sum([...groups.values()].flat())) : "Keine Zeiten gefunden."}),
-        ...[...groups].map(([key,list]) => keyed(key, el("details",{className:"entry",open:opened.has(key)},
-          el("summary",{textContent:`${list[0].nr} · ${list[0].kunde}${list[0].offerte ? " · Offerte " + list[0].offerte : ""} · ${hours(sum(list))}`}),
-          list[0].id && el("a",{href:`/api/orders/${list[0].id}/times.xlsx`,textContent:"Diesen Auftrag als Excel herunterladen"}),
-          ...[...new Set(list.map(r => r.station))].map(name => el("div",{}, el("b",{textContent:`${name}: ${hours(sum(list.filter(r => r.station === name)))}`}))),
-          ...list.map(r => el("div",{className:"row" + (r.void ? " muted" : "")},
-            el("span",{className:"grow",textContent:`${r.station} · ${r.name} · ${when(r.start)} bis ${r.stop ? when(r.stop) : "läuft"} · ${hours(r.seconds)}` +
-              (r.void ? " · verworfen" : r.seconds > 43200 ? " · bitte prüfen" : "") + (r.edited ? " · korrigiert" : "")}),
-            !r.void && el("button",{type:"button",textContent:"Korrigieren",onclick:e => correct(r, e.target.parentNode)})))))));
+      // A search word may match the order or any of its entries; the whole order is shown.
+      const shown = [...groups].filter(([,list]) => {
+        const text = [list[0].nr, list[0].offerte, list[0].kunde, ...list.flatMap(r => [r.name, r.station])].join(" ").toLowerCase();
+        return words.every(w => text.includes(w));
+      }).sort(([,a],[,b]) => String(b[0].nr).localeCompare(String(a[0].nr),"de",{numeric:true}));
+      summary.textContent = shown.length ? `${shown.length} ${shown.length === 1 ? "Auftrag" : "Aufträge"} · Total ${hours(sum(shown.flatMap(([,l]) => l)))}` : "Keine Zeiten gefunden.";
+      const lines = [];
+      for (const [key,list] of shown) {
+        const open = opened.has(key), o = list[0];
+        const toggle = () => { open ? opened.delete(key) : opened.add(key); draw(); };
+        lines.push(el("tr",{className:"order-line" + (open ? " open" : ""),tabIndex:0,onclick:toggle,onkeydown:e => { if (e.key === "Enter") toggle(); }},
+          cell((open ? "▾ " : "▸ ") + o.nr, "nr"), cell(o.kunde), cell(o.offerte || ""), cell(o.finished ? "Fertig" : "Läuft", o.finished ? "" : "late"), cell(hours(sum(list)), "num")));
+        if (open) lines.push(el("tr",{className:"detail"}, el("td",{colSpan:5}, detail(list))));
+      }
+      box.replaceChildren(shown.length ? table(["Auftrag","Kunde","Offerte","Status","Stunden"], lines, "times") : "");
     }
-    const keyed = (key, e) => { e.dataset.key = key; return e; };
+
+    function detail(list){
+      const stations = [...new Set(list.map(r => r.station))];
+      const entries = list.map(r => {
+        const line = el("tr",{className: r.void ? "muted" : ""},
+          cell(r.station), cell(r.name), cell(when(r.start)), cell(r.stop ? when(r.stop) : "läuft"), cell(hours(r.void ? 0 : r.seconds), "num"),
+          cell([r.void && "verworfen", !r.void && r.seconds > 43200 && "bitte prüfen", r.edited && "korrigiert"].filter(Boolean).join(", "), r.seconds > 43200 && !r.void ? "late" : ""),
+          el("td",{}, !r.void && el("button",{type:"button",textContent:"Korrigieren",onclick:() => correct(r, line)})));
+        return line;
+      });
+      return el("div",{className:"stack"},
+        table(["Station","Mitarbeiter","Stunden"], stations.map(name => { const mine = list.filter(r => r.station === name);
+          return el("tr",{}, cell(name), cell([...new Set(mine.map(r => r.name))].join(", ")), cell(hours(sum(mine)), "num")); })),
+        table(["Station","Mitarbeiter","Start","Ende","Dauer","Hinweis",""], entries),
+        list[0].id && el("a",{className:"btn",href:`/api/orders/${list[0].id}/times.xlsx`,textContent:"Diesen Auftrag als Excel"}));
+    }
+
     // Start and end of one entry; the reason goes into the log together with the old and new times.
     function correct(r, line){
+      if (line.nextSibling?.classList?.contains("fix")) return;
       const local = t => { const d = new Date(t*1000 - new Date(t*1000).getTimezoneOffset()*6e4); return d.toISOString().slice(0,16); };
       const input = (label, t) => el("input",{type:"datetime-local",step:60,ariaLabel:label,value:t ? local(t) : "",max:local(Date.now()/1000)});
       const start = input("Start", r.start), stop = input("Ende", r.stop), reason = el("input",{required:true,maxLength:300,placeholder:"z.B. Pause vergessen",ariaLabel:"Grund"});
       stop.required = !!r.stop;
       const error = el("div",{className:"late",role:"alert"});
       const seconds = v => v ? Math.floor(new Date(v).getTime() / 1000) : null;
+      const row = el("tr",{className:"fix"});
       const f = el("form",{className:"panel"},
         el("b",{textContent:`Zeit korrigieren: ${r.station} · ${r.name}`}),
         el("div",{className:"grid"}, el("label",{},"Start",start), el("label",{},r.stop ? "Ende" : "Ende (leer lassen, wenn noch am Arbeiten)",stop)),
         el("label",{},"Grund (kommt ins Protokoll)",reason), error,
-        el("div",{className:"row"}, el("button",{className:"primary",textContent:"Korrektur speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => f.replaceWith(line)})));
+        el("div",{className:"row"}, el("button",{className:"primary",textContent:"Korrektur speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => row.remove()})));
       f.onsubmit = async e => {
         e.preventDefault(); error.textContent = "";
         try { await api("PATCH",`/api/times/${r.entry}`,{start:seconds(start.value),stop:seconds(stop.value),grund:reason.value}); say("Zeit korrigiert"); await load(); refresh(); }
         catch (x) { error.textContent = x.message; }
       };
-      line.replaceWith(f); start.focus();
+      row.append(el("td",{colSpan:7}, f));
+      line.after(row); start.focus();
     }
+
     async function load(){
-      const q = `?from=${from.value}&to=${to.value}`;
+      const q = `?from=${from.value}&to=${to.value}&status=${status ? status.value : "fertig"}`;
       link.href = "/api/times.csv" + q;
       try { rows = await api("GET","/api/times" + q); draw(); } catch (x) { box.textContent = x.message; }
     }
     from.onchange = to.onchange = load; search.oninput = draw;
-    dialog("Zeiten", true, el("div",{className:"row"}, el("label",{},"Von",from), el("label",{},"Bis",to), search), link, box);
+    dialog(accounting ? "Zeiten der fertigen Aufträge" : "Zeiten", true,
+      el("div",{className:"row"}, search),
+      el("div",{className:"row"}, el("label",{},"Von",from), el("label",{},"Bis",to), status && el("label",{},"Anzeigen",status), link),
+      summary, box);
+    d_focus(search);
     load();
   }
+  const d_focus = input => setTimeout(() => input.focus());
 
   async function showLog(){
     const rows = await api("GET","/api/log");
@@ -304,7 +370,9 @@
     const station = document.getElementById("station"), auto = document.getElementById("auto");
     let done = false;
     try { done = !!sessionStorage.getItem("station-gesetzt"); sessionStorage.setItem("station-gesetzt","1"); } catch {}
-    if (me.locked || !done) { station.value = me.station; station.dispatchEvent(new Event("change")); }
+    // With fixed stations only those can be chosen; the default is set after signing in.
+    if (me.locked) for (const o of [...station.options]) if (!me.stations.includes(o.value)) o.remove();
+    if (!done || (me.locked && !me.stations.includes(station.value))) { station.value = me.station; station.dispatchEvent(new Event("change")); }
     // What a scan does is set by the admin for each user; only admins can switch it here.
     window.scanFixed = me.role !== "admin";
     let chosen = null;
@@ -313,8 +381,8 @@
     auto.disabled = window.scanFixed || !station.value;
     // Only the admin sees the scan setting; for everyone else it is fixed in the user settings.
     auto.closest("label").hidden = me.role !== "admin";
-    station.disabled = me.locked;
-    window.mayBook = k => me.role !== "buchhaltung" && (!me.locked || k === me.station);
+    station.disabled = me.locked && me.stations.length < 2;
+    window.mayBook = k => me.role !== "buchhaltung" && (!me.locked || me.stations.includes(k));
   }
   // app.js must be loaded before anything calls say() or openCode().
   addEventListener("DOMContentLoaded", boot);
