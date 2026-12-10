@@ -106,6 +106,8 @@ def migrate(con):
         # So far "buero" managed the users. The first such account becomes the admin.
         con.execute("UPDATE users SET role='admin' WHERE id=(SELECT id FROM users WHERE role='buero' AND active=1 "
                     "ORDER BY login!='admin', id LIMIT 1)")
+    if "edited" not in [r["name"] for r in con.execute("PRAGMA table_info(times)")]:
+        con.execute("ALTER TABLE times ADD COLUMN edited INTEGER NOT NULL DEFAULT 0")
 
 
 def track_time(con, user, oid, station, action, now):
@@ -117,6 +119,53 @@ def track_time(con, user, oid, station, action, now):
         con.execute("UPDATE times SET void=1, stop=COALESCE(stop,?) WHERE order_id=? AND station=?", (now, *key))
     else:
         con.execute("UPDATE times SET stop=? WHERE order_id=? AND station=? AND stop IS NULL", (now, *key))
+
+
+def stamp(t):
+    return datetime.datetime.fromtimestamp(t).strftime("%d.%m.%Y %H:%M") if t else ""
+
+
+def correct_time(con, login, entry_id, body):
+    """Admin or accounting changes start and end of a recorded time. Old and new values go into the log."""
+    row = con.execute("SELECT * FROM times WHERE id=?", (entry_id,)).fetchone()
+    if not row:
+        raise Fail(404, "Zeiteintrag nicht gefunden.")
+    if row["void"]:
+        raise Fail(400, "Verworfene Zeiten lassen sich nicht korrigieren.")
+    reason = str(body.get("grund", "")).strip()
+    if not 3 <= len(reason) <= 300:
+        raise Fail(400, "Bitte einen Grund für die Korrektur angeben.")
+
+    def moment(key, old, required):
+        value = body.get(key)
+        if value in (None, ""):
+            if required:
+                raise Fail(400, "Bitte " + ("den Start" if key == "start" else "das Ende") + " angeben.")
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 1577836800 <= value <= time.time() + 60:
+            raise Fail(400, "Bitte Start und Ende als Datum mit Uhrzeit angeben, nicht in der Zukunft.")
+        # The form works in whole minutes: an unchanged minute keeps the exact recorded value.
+        return old if old is not None and int(value) // 60 == int(old) // 60 else float(int(value) // 60 * 60)
+
+    start = moment("start", row["start"], True)
+    # A closed entry stays closed; a running one may be ended (e.g. a forgotten pause).
+    stop = moment("stop", row["stop"], row["stop"] is not None)
+    if stop is not None and stop <= start:
+        raise Fail(400, "Das Ende muss nach dem Start liegen.")
+    if (start, stop) == (row["start"], row["stop"]):
+        raise Fail(400, "Es wurde nichts geändert.")
+    con.execute("UPDATE times SET start=?, stop=?, edited=1 WHERE id=?", (start, stop, entry_id))
+    order = con.execute("SELECT data FROM orders WHERE id=?", (row["order_id"],)).fetchone()
+    data = json.loads(order["data"]) if order else {}
+    nr = data.get("nr", "")
+    step = data.get("st", {}).get(row["station"], {})
+    # Ending a running time is like a pause pressed afterwards: the station shows "Pausiert" and can be continued.
+    if row["stop"] is None and stop is not None and step.get("start") and not step.get("ende") and not step.get("pause"):
+        data["st"][row["station"]] = step | {"pause": True}
+        save_order(con, row["order_id"], data)
+    log(con, login, "Zeit korrigiert", nr, {"station": STATION_NAMES.get(row["station"], row["station"]), "mitarbeiter": row["name"], "grund": reason,
+                                            "vorher": [stamp(row["start"]), stamp(row["stop"]) or "läuft"],
+                                            "nachher": [stamp(start), stamp(stop) or "läuft"]})
 
 
 def time_rows(con, query):
@@ -137,7 +186,7 @@ def time_rows(con, query):
         if (first and r["start"] < first) or (end and r["start"] >= end):
             continue
         o = orders.get(r["order_id"], {})
-        out.append({"id": "" if r["order_id"] in deleted else r["order_id"], "nr": o.get("nr", ""), "offerte": o.get("offerte", ""), "kunde": o.get("kunde", ""),
+        out.append({"entry": r["id"], "edited": bool(r["edited"]), "id": "" if r["order_id"] in deleted else r["order_id"], "nr": o.get("nr", ""), "offerte": o.get("offerte", ""), "kunde": o.get("kunde", ""),
                     "station": STATION_NAMES.get(r["station"], r["station"]), "name": r["name"], "start": r["start"],
                     "stop": r["stop"], "seconds": (r["stop"] or time.time()) - r["start"], "void": bool(r["void"])})
     return out
@@ -327,7 +376,6 @@ def xlsx(sheets):
 
 def order_workbook(con, oid, data):
     minutes = lambda seconds: int(seconds / 60 + 0.5)
-    stamp = lambda t: datetime.datetime.fromtimestamp(t).strftime("%d.%m.%Y %H:%M") if t else ""
     entries = list(con.execute("SELECT * FROM times WHERE order_id=? ORDER BY start", (oid,)))
     date = "".join(reversed(re.split("(-)", data.get("termin", "")))).replace("-", ".")
     rows = [[(f"Zeiterfassung Auftrag {data['nr']}", 1)], []]
@@ -355,7 +403,7 @@ def order_workbook(con, oid, data):
     for e in entries:
         detail.append([(STATION_NAMES.get(e["station"], e["station"]), 3), (e["name"], 3), (stamp(e["start"]), 3), (stamp(e["stop"]), 3),
                        (minutes((e["stop"] or time.time()) - e["start"]), 3),
-                       ("verworfen, zählt nicht" if e["void"] else "läuft noch" if not e["stop"] else "", 3)])
+                       ("verworfen, zählt nicht" if e["void"] else "läuft noch" if not e["stop"] else "korrigiert" if e["edited"] else "", 3)])
     return xlsx([("Übersicht", [20, 30, 11, 13, 12], rows), ("Einträge", [18, 24, 18, 18, 10, 24], detail)])
 
 
@@ -675,12 +723,19 @@ class Handler(BaseHTTPRequestHandler):
             rows = time_rows(con, urlsplit(self.path).query)
             if path == "/api/times":
                 return 200, rows
-            stamp = lambda t: datetime.datetime.fromtimestamp(t).strftime("%d.%m.%Y %H:%M") if t else ""
             return csv_file("Zeiten.csv", ["Auftragsnummer", "Offertennummer", "Kunde", "Station", "Mitarbeiter", "Start", "Ende", "Stunden", "Hinweis"],
                             [[r["nr"], r["offerte"], r["kunde"], r["station"], r["name"], stamp(r["start"]), stamp(r["stop"]),
                               "" if r["void"] or not r["stop"] else f"{r['seconds'] / 3600:.2f}",
-                              "verworfen" if r["void"] else "läuft noch" if not r["stop"] else "über 12 h, bitte prüfen" if r["seconds"] > 43200 else ""]
+                              "verworfen" if r["void"] else "läuft noch" if not r["stop"] else "über 12 h, bitte prüfen" if r["seconds"] > 43200
+                              else "korrigiert" if r["edited"] else ""]
                              for r in rows])
+
+        m = re.fullmatch(r"/api/times/(\d+)", path)
+        if m and method == "PATCH":
+            if user["role"] not in ("admin", "buchhaltung"):
+                raise Fail(403, "Zeiten korrigieren nur Admin und Buchhaltung.")
+            correct_time(con, login, int(m.group(1)), body)
+            return 200, {"ok": True}
 
         if path.startswith("/api/users") and user["role"] != "admin":
             raise Fail(403, "Benutzer verwaltet nur der Admin.")

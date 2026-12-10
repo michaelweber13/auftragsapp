@@ -49,5 +49,4 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 
 ## Offen
 - Heimnetz-Modus mit echtem Handy testen (Foto-Scan)
-- Zeiten nachträglich korrigieren können (fehlt noch; muss ins Protokoll)
 - Vor echtem Firmeneinsatz: HTTPS einrichten, Prüfung durch IT

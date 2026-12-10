@@ -56,6 +56,7 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 | Buchen (Start, Pause, Fertig) | ja | ja | ja | nein |
 | Erfassen, ändern, löschen, Protokoll | ja | ja | nein | nein |
 | Zeiten ansehen | ja | nein | nein | ja |
+| Zeiten korrigieren | ja | nein | nein | ja |
 | Benutzer und Stationen verwalten | ja | nein | nein | nein |
 
 Passwort des Admins vergessen: `python3 server.py passwort admin`.
@@ -66,6 +67,12 @@ Beim Scannen «1. Scan Start, 2. Scan Fertig» wählen. «Pause» und «Weiter»
 Die Zeit zählt für die Person, die gestartet bzw. fortgesetzt hat. Pausen müssen gedrückt werden,
 sonst läuft die Zeit weiter (auch über Nacht). «1 Scan = Fertig» erfasst keine Zeit.
 «Zurücksetzen» nimmt die Zeit aus dem Total; sie bleibt als «verworfen» sichtbar.
+
+**Zeiten korrigieren** (Admin und Buchhaltung): unter «Zeiten» beim Eintrag auf «Korrigieren», Start und Ende
+anpassen und einen Grund angeben. Alte und neue Zeit und der Grund kommen ins Protokoll, der Eintrag ist danach
+als «korrigiert» markiert (auch in der Excel-Datei). Bekommt eine noch laufende Zeit ein Ende (z. B. Pause
+vergessen), steht die Station danach auf «Pausiert» und kann mit «Weiter» fortgesetzt werden.
+Verworfene Zeiten lassen sich nicht korrigieren.
 
 ## Auftragsnummer, Scannen, Lagerung
 - Die Auftragsnummer wird fortlaufend vergeben (höchste bisherige Zahl + 1) und kann nicht geändert werden.

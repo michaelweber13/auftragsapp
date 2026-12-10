@@ -151,14 +151,38 @@
         (groups.get(key) || groups.set(key,[]).get(key)).push(r);
       }
       const sum = list => list.reduce((n,r) => n + (r.void ? 0 : r.seconds), 0);
+      // Groups that are open stay open after reloading.
+      const opened = new Set([...box.querySelectorAll("details[open]")].map(d => d.dataset.key));
       box.replaceChildren(el("p",{textContent: groups.size ? "Total: " + hours(sum([...groups.values()].flat())) : "Keine Zeiten gefunden."}),
-        ...[...groups.values()].map(list => el("details",{className:"entry"},
+        ...[...groups].map(([key,list]) => keyed(key, el("details",{className:"entry",open:opened.has(key)},
           el("summary",{textContent:`${list[0].nr} · ${list[0].kunde}${list[0].offerte ? " · Offerte " + list[0].offerte : ""} · ${hours(sum(list))}`}),
           list[0].id && el("a",{href:`/api/orders/${list[0].id}/times.xlsx`,textContent:"Diesen Auftrag als Excel herunterladen"}),
           ...[...new Set(list.map(r => r.station))].map(name => el("div",{}, el("b",{textContent:`${name}: ${hours(sum(list.filter(r => r.station === name)))}`}))),
-          ...list.map(r => el("div",{className: r.void ? "muted" : "", textContent:
-            `${r.station} · ${r.name} · ${when(r.start)} bis ${r.stop ? when(r.stop) : "läuft"} · ${hours(r.seconds)}` +
-            (r.void ? " · verworfen" : r.seconds > 43200 ? " · bitte prüfen" : "")})))));
+          ...list.map(r => el("div",{className:"row" + (r.void ? " muted" : "")},
+            el("span",{className:"grow",textContent:`${r.station} · ${r.name} · ${when(r.start)} bis ${r.stop ? when(r.stop) : "läuft"} · ${hours(r.seconds)}` +
+              (r.void ? " · verworfen" : r.seconds > 43200 ? " · bitte prüfen" : "") + (r.edited ? " · korrigiert" : "")}),
+            !r.void && el("button",{type:"button",textContent:"Korrigieren",onclick:e => correct(r, e.target.parentNode)})))))));
+    }
+    const keyed = (key, e) => { e.dataset.key = key; return e; };
+    // Start and end of one entry; the reason goes into the log together with the old and new times.
+    function correct(r, line){
+      const local = t => { const d = new Date(t*1000 - new Date(t*1000).getTimezoneOffset()*6e4); return d.toISOString().slice(0,16); };
+      const input = (label, t) => el("input",{type:"datetime-local",step:60,ariaLabel:label,value:t ? local(t) : "",max:local(Date.now()/1000)});
+      const start = input("Start", r.start), stop = input("Ende", r.stop), reason = el("input",{required:true,maxLength:300,placeholder:"z.B. Pause vergessen",ariaLabel:"Grund"});
+      stop.required = !!r.stop;
+      const error = el("div",{className:"late",role:"alert"});
+      const seconds = v => v ? Math.floor(new Date(v).getTime() / 1000) : null;
+      const f = el("form",{className:"panel"},
+        el("b",{textContent:`Zeit korrigieren: ${r.station} · ${r.name}`}),
+        el("div",{className:"grid"}, el("label",{},"Start",start), el("label",{},r.stop ? "Ende" : "Ende (leer lassen, wenn noch am Arbeiten)",stop)),
+        el("label",{},"Grund (kommt ins Protokoll)",reason), error,
+        el("div",{className:"row"}, el("button",{className:"primary",textContent:"Korrektur speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => f.replaceWith(line)})));
+      f.onsubmit = async e => {
+        e.preventDefault(); error.textContent = "";
+        try { await api("PATCH",`/api/times/${r.entry}`,{start:seconds(start.value),stop:seconds(stop.value),grund:reason.value}); say("Zeit korrigiert"); await load(); refresh(); }
+        catch (x) { error.textContent = x.message; }
+      };
+      line.replaceWith(f); start.focus();
     }
     async function load(){
       const q = `?from=${from.value}&to=${to.value}`;
