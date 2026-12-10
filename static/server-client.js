@@ -1,5 +1,5 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-10.4";   // same value as in server.py
+const VERSION = "2026-12-10.5";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -179,6 +179,21 @@ const VERSION = "2026-12-10.4";   // same value as in server.py
     boxes[0].focus();
   };
 
+  // Small window with one text field; used for notes and the galvanizer's offer number.
+  function ask(title, label, value, multi, max, save){
+    const input = el(multi ? "textarea" : "input",{rows:4,maxLength:max,value:value || "",required:multi});
+    const error = el("div",{className:"late",role:"alert"});
+    const f = el("form",{}, el("label",{},label,input), error,
+      el("div",{className:"row"}, el("button",{className:"primary",textContent:"Speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => d.close()})));
+    f.onsubmit = async e => { e.preventDefault(); try { await save(input.value); d.close(); } catch (x) { error.textContent = x.message; } };
+    const d = dialog(title, true, f);
+    input.focus();
+  }
+  window.askNote = o => ask(`Notiz zu Auftrag ${o.nr}`, "Notiz (bleibt beim Auftrag, wird nicht gelöscht)", "", true, 1000,
+    async text => { await write("POST",`/api/orders/${o.id}/notiz`,{text}); say("Notiz gespeichert"); });
+  window.askGalv = o => ask(`Auftrag ${o.nr}: Verzinken`, "Offertennummer der Verzinkerei", o.verzinkerei_offerte, false, 100,
+    async offerte => { await write("POST",`/api/orders/${o.id}/verzinkerei`,{offerte}); say("Offertennummer gespeichert"); });
+
   // ---- customers ----
   window.customers = [];
   async function loadCustomers(){
@@ -282,6 +297,7 @@ const VERSION = "2026-12-10.4";   // same value as in server.py
       const o = list[0];
       return el("div",{className:"stack"},
         o.offerte && el("div",{textContent:"Offerte: " + o.offerte}),
+        o.verzinkerei && el("div",{textContent:"Offerte Verzinkerei: " + o.verzinkerei}),
         ...Object.entries(o.material || {}).map(([k,m]) => el("div",{textContent:`Material ${NAME[k] || k}: ${materialText(m)}`})),
         table(["Station","Mitarbeiter","Stunden"], stations.map(name => { const mine = list.filter(r => r.station === name);
           return el("tr",{}, cell(name), cell([...new Set(mine.map(r => r.name))].join(", ")), cell(hours(sum(mine)), "num")); })),
@@ -427,6 +443,7 @@ const VERSION = "2026-12-10.4";   // same value as in server.py
     document.body.dataset.role = me.role;
     const office = me.role === "admin" || me.role === "buero";
     document.body.classList.toggle("no-office", !office);
+    document.body.classList.toggle("office-user", office);
     document.getElementById("who").textContent = `${me.name} · ${ROLE[me.role]}`;
     document.getElementById("wer").value = me.name;
     const nav = (text, onclick) => el("button",{type:"button",textContent:text,onclick});
@@ -445,8 +462,10 @@ const VERSION = "2026-12-10.4";   // same value as in server.py
     let done = false;
     try { done = !!sessionStorage.getItem("station-gesetzt"); sessionStorage.setItem("station-gesetzt","1"); } catch {}
     // With fixed stations only those can be chosen; the default is set after signing in.
-    if (me.locked) for (const o of [...station.options]) if (!me.stations.includes(o.value)) o.remove();
-    if (!done || (me.locked && !me.stations.includes(station.value))) { station.value = me.station; station.dispatchEvent(new Event("change")); }
+    const several = me.locked && me.stations.length > 1;
+    if (me.locked) for (const o of [...station.options]) if (!me.stations.includes(o.value) && !(several && !o.value)) o.remove();
+    if (several) { station.options[0].textContent = "Alle meine Stationen"; window.myStations = me.stations; }
+    if (!done || (me.locked && !me.stations.includes(station.value) && !(several && !station.value))) { station.value = me.station; station.dispatchEvent(new Event("change")); }
     // What a scan does is set by the admin for each user; only admins can switch it here.
     window.scanFixed = me.role !== "admin";
     let chosen = null;

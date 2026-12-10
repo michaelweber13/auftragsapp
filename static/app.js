@@ -1,6 +1,6 @@
 const BASE = location.origin + "/";
 // Array order is the standard route.
-const STATIONS = [["lasern","Lasern"],["scheren","Scheren"],["kanten","Kanten"],["walzen","Walzen"],["entgraten","Entgraten"],["saegen","Sägen"],["schweissen","Schweissen"],["bohren","Bohren/Senken"],["gewinde","Gewindeschneiden"]];
+const STATIONS = [["lasern","Lasern"],["scheren","Scheren"],["kanten","Kanten"],["walzen","Walzen"],["entgraten","Entgraten"],["saegen","Sägen"],["schweissen","Schweissen"],["bohren","Bohren/Senken"],["gewinde","Gewindeschneiden"],["verzinken","Verzinken"],["lackieren","Lackieren/Pulvern"],["montage","Montage"]];
 const NAME = Object.fromEntries(STATIONS);
 const $ = id => document.getElementById(id);
 const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null && k !== false)); return e; };
@@ -58,7 +58,7 @@ function render(){
 function searchText(o){
   const [y,m,d] = String(o.termin || "").split("-");
   const dates = d ? [`${d}.${m}.${y}`, `${+d}.${+m}.${y}`, `${d}.${m}.${y.slice(2)}`, `${+d}.${+m}.${y.slice(2)}`] : [];
-  return [o.nr, o.offerte, o.kunde, ...dates].join(" | ").toLowerCase();
+  return [o.nr, o.offerte, o.kunde, o.verzinkerei_offerte, ...dates].join(" | ").toLowerCase();
 }
 
 // A date such as 7.12 must not match 17.12.
@@ -105,7 +105,9 @@ function drawResults(){
   const st = !words.length && scope === "offen" ? $("station").value : "";
   const onlyNow = !!st && store.get("alle") !== "1";
   const inScope = orders.filter(o => scope === "alle" || isFinished(o) === (scope === "fertig"));
-  const here = inScope.filter(o => (!st || route(o).includes(st)) && words.every(w => matches(searchText(o), w)));
+  // "Alle meine Stationen": only orders that pass one of the user's fixed stations.
+  const mineOnly = o => st || !window.myStations || route(o).some(k => window.myStations.includes(k));
+  const here = inScope.filter(o => (!st || route(o).includes(st)) && mineOnly(o) && words.every(w => matches(searchText(o), w)));
   const found = here.filter(o => !onlyNow || isCurrent(o,st))
     .sort((a,b) => isFinished(a) - isFinished(b) || !!b.express - !!a.express || (a.termin || "9999").localeCompare(b.termin || "9999"));
   const later = onlyNow ? here.filter(o => stepState(o,st) < 2 && !isCurrent(o,st)).length : 0;
@@ -119,6 +121,7 @@ function drawResults(){
     o.express && el("span",{className:"tag",textContent:"EXPRESS"}),
     el("span",{className:"row"}, el("b",{className:"grow",textContent:`${o.nr} · ${o.kunde}`}), dateLine(o)),
     el("span",{textContent:details(o)}),
+    o.notizen?.length && el("span",{className:"note",textContent:`Notiz: ${o.notizen.at(-1).text}` + (o.notizen.length > 1 ? ` (+${o.notizen.length - 1})` : "")}),
     status(o),
     el("span",{className:"chips"}, ...route(o).map(k => el("span",{className:"chip s"+stepState(o,k),textContent:NAME[k] + ["",o.st?.[k]?.pause ? ": Pause" : ": läuft"," ✓"][stepState(o,k)]}))));
   box.append(...found.map(card));
@@ -143,14 +146,17 @@ function routeEditor(list){
   box.append(el("span",{className:"muted",textContent:"Benötigte Stationen ankreuzen. Zum Umstellen die gewünschte Zahl eingeben."}),
     ...STATIONS.map(([k,n]) => {
       checks[k] = el("input",{type:"checkbox",id:"st-"+k,onchange:e => { e.target.checked ? add(k) : remove(k); refresh(); }});
-      nums[k] = el("input",{id:"nr-"+k,className:"nr",inputMode:"numeric",maxLength:1,autocomplete:"off",ariaLabel:"Reihenfolge " + n,
+      // Two-digit positions: a "1" waits for a possible second digit unless it cannot be the start of a larger number.
+      const move = (input, now) => {
+        const pos = parseInt(input.value,10), count = list.length + (list.includes(k) ? 0 : 1);
+        if (!(pos >= 1) || (!now && pos * 10 <= count)) return;
+        remove(k); list.splice(Math.min(pos-1,list.length), 0, k); refresh(); input.select();
+      };
+      nums[k] = el("input",{id:"nr-"+k,className:"nr",inputMode:"numeric",maxLength:2,autocomplete:"off",ariaLabel:"Reihenfolge " + n,
         onfocus:e => e.target.select(),
         onkeydown:e => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } },
-        onblur:() => refresh(),
-        oninput:e => {
-          const pos = parseInt(e.target.value,10);
-          if (pos >= 1) { remove(k); list.splice(Math.min(pos-1,list.length), 0, k); refresh(); e.target.select(); }
-        }});
+        onblur:e => { if (e.target.value !== String(list.indexOf(k) + 1)) move(e.target, true); refresh(); },
+        oninput:e => move(e.target, false)});
       return el("div",{className:"pos"}, el("label",{className:"check"}, checks[k], n), nums[k]);
     }), preview);
   refresh();
@@ -170,6 +176,7 @@ function renderForm(v, old){
       field("telefon","Telefon / Kontakt","text")),
     el("label",{className:"check"}, el("input",{type:"checkbox",name:"express",id:"f-express",checked:!!old?.express}), "Express"),
     old && el("b",{textContent:"Stationen"}),
+    !old && el("label",{}, "Notiz (freiwillig)", el("textarea",{name:"notiz",id:"f-notiz",rows:2,maxLength:1000,placeholder:"Bleibt beim Auftrag sichtbar, bis er fertig ist"})),
     routeEditor(picked),
     el("div",{className:"row"}, el("button",{className:"primary",textContent: old ? "Änderungen speichern" : "Auftrag speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => old ? go("order",old.id) : go("list")})));
   form.onsubmit = async e => {
@@ -190,7 +197,7 @@ function renderForm(v, old){
         const reprint = fields.kunde !== old.kunde || fields.express !== !!old.express;
         go("order",id); say(reprint ? "Gespeichert. Bitte die Etikette neu drucken." : "Gespeichert");
       } else {
-        const data = {...fields,route:r,st:{},erstellt:Date.now()};
+        const data = {...fields,route:r,st:{},erstellt:Date.now(),notiz:get("notiz")};
         await ref.set(data); go("order",id);
       }
     }
@@ -259,6 +266,9 @@ function renderOrder(v){
     ...route(o).filter(k => MATERIAL.includes(k) && (o.material?.[k] || stepState(o,k) === 2)).map(k => el("div",{className:"row"},
       el("span",{className:"grow",textContent:`Material ${NAME[k]}: ${materialText(o.material?.[k]) || "noch nicht erfasst"}`}),
       mayBook(k) && window.askMaterial && el("button",{type:"button",textContent:"Material ändern",onclick:() => window.askMaterial(o,k)}))),
+    route(o).includes("verzinken") && el("div",{className:"row"},
+      el("span",{className:"grow",textContent:"Offerte Verzinkerei: " + (o.verzinkerei_offerte || "noch nicht erfasst")}),
+      (mayBook("verzinken") || document.body.classList.contains("office-user")) && window.askGalv && el("button",{type:"button",textContent:o.verzinkerei_offerte ? "Offertennummer ändern" : "Offertennummer eingeben",onclick:() => window.askGalv(o)})),
     ...(o.lager || []).map(r => el("div",{textContent:"Lagerung: " + storageText(r)})),
     isDone(o) && !o.lager?.length && el("div",{className:"late",textContent:"Lagerort fehlt noch."}),
     ...(window.orderButtons?.(o) || []),
@@ -271,6 +281,10 @@ function renderOrder(v){
       el("button",{textContent:"Abbrechen",onclick:() => { draft = null; render(); }}))]
     : [...steps, el("div",{className:"row"}, el("button",{className:"office",textContent:"Reihenfolge ändern",onclick:() => { draft = [...route(o)]; render(); }}))])));
 
+  v.append(el("div",{className:"panel"},
+    el("div",{className:"row"}, el("h2",{className:"grow",textContent:"Notizen"}), window.askNote && el("button",{type:"button",className:"primary",textContent:"Notiz hinzufügen",onclick:() => window.askNote(o)})),
+    !o.notizen?.length && el("span",{className:"muted",textContent:"Noch keine Notizen."}),
+    ...(o.notizen || []).map(n => el("div",{className:"entry"}, el("div",{className:"muted",textContent:`${fmtTime(n.zeit)} · ${n.wer}`}), el("div",{className:"address",textContent:n.text})))));
   const label = drawLabel(o);
   v.append(el("div",{className:"panel"}, el("h2",{textContent:"QR-Etikette"}), label,
     downloads && el("button",{textContent:"Etikette speichern (zum Drucken)",onclick:() => label.toBlob(async b => {

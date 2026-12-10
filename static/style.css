@@ -82,3 +82,4 @@ textarea{resize:vertical;min-height:0;width:100%}
 label textarea{color:var(--fg)}
 .address{white-space:pre-line}
 dialog .kinds label.check{font-size:18px;font-weight:600}
+.note{font-size:14px;background:#fff6d6;color:#3d3000;border-left:4px solid var(--run);padding:3px 8px;border-radius:3px;white-space:pre-line;overflow-wrap:anywhere}

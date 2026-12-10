@@ -26,9 +26,9 @@ BACKUPS = DATA / "backups"
 KEEP_DAYS = 30
 SESSION_HOURS = 12
 ITERATIONS = 600_000
-STATIONS = ["lasern", "scheren", "kanten", "walzen", "entgraten", "saegen", "schweissen", "bohren", "gewinde"]
+STATIONS = ["lasern", "scheren", "kanten", "walzen", "entgraten", "saegen", "schweissen", "bohren", "gewinde", "verzinken", "lackieren", "montage"]
 ROLES = ["admin", "buero", "werkstatt", "buchhaltung"]
-STATION_NAMES = dict(zip(STATIONS, ["Lasern", "Scheren", "Kanten", "Walzen", "Entgraten", "Sägen", "Schweissen", "Bohren/Senken", "Gewindeschneiden"]))
+STATION_NAMES = dict(zip(STATIONS, ["Lasern", "Scheren", "Kanten", "Walzen", "Entgraten", "Sägen", "Schweissen", "Bohren/Senken", "Gewindeschneiden", "Verzinken", "Lackieren/Pulvern", "Montage"]))
 SCANMODES = ["", "1", "2"]
 STORE_PLACES = ["Halle 1", "Halle 2", "Kleinteile H1", "Kleinteile H2", "Draussen"]
 PACKAGING = ["Paletten", "Palette klein", "Verschlag", "Schachtel", "Lose", "Auf Holz"]
@@ -46,7 +46,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-10.4"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-10.5"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
@@ -212,7 +212,7 @@ def time_rows(con, query, status=None):
         if (status == "fertig" and not done) or (status == "laufend" and (done or r["order_id"] in deleted)):
             continue
         out.append({"finished": done, "termin": o.get("termin", ""), "lagerort": ", ".join(dict.fromkeys(x["ort"] for x in o.get("lager") or [])),
-                    "material": o.get("material") or {}, "entry": r["id"], "edited": bool(r["edited"]), "id": "" if r["order_id"] in deleted else r["order_id"], "nr": o.get("nr", ""), "offerte": o.get("offerte", ""), "kunde": o.get("kunde", ""),
+                    "material": o.get("material") or {}, "verzinkerei": o.get("verzinkerei_offerte", ""), "entry": r["id"], "edited": bool(r["edited"]), "id": "" if r["order_id"] in deleted else r["order_id"], "nr": o.get("nr", ""), "offerte": o.get("offerte", ""), "kunde": o.get("kunde", ""),
                     "station": STATION_NAMES.get(r["station"], r["station"]), "name": r["name"], "start": r["start"],
                     "stop": r["stop"], "seconds": (r["stop"] or time.time()) - r["start"], "void": bool(r["void"])})
     return out
@@ -323,6 +323,15 @@ def save_customer(con, login, name, adresse=None, telefon=None):
     if new:
         con.execute("UPDATE customers SET " + ", ".join(f"{k}=?" for k in new) + " WHERE id=?", (*new.values(), row["id"]))
         log(con, login, "Kunde geändert", row["name"], {k: [row[k], v] for k, v in new.items()})
+
+
+def add_note(data, user, text):
+    """Notes are only added, never changed, so the history of an order stays readable."""
+    if not isinstance(text, str) or not text.strip() or len(text.strip()) > 1000:
+        raise Fail(400, "Bitte eine Notiz mit höchstens 1000 Zeichen eingeben.")
+    note = {"zeit": int(time.time() * 1000), "wer": user["name"], "text": text.strip()}
+    data.setdefault("notizen", []).append(note)
+    return note
 
 
 def material_text(value):
@@ -448,6 +457,8 @@ def order_workbook(con, oid, data):
         rows.append([(label, 5), (value or "", 3)])
     for k, value in (data.get("material") or {}).items():
         rows.append([(f"Material {STATION_NAMES.get(k, k)}", 5), (material_text(value), 3)])
+    if data.get("verzinkerei_offerte"):
+        rows.append([("Offerte Verzinkerei", 5), (data["verzinkerei_offerte"], 3)])
     rows += [[], [(h, 2) for h in ("Station", "Mitarbeiter", "Minuten", "Zeit (h:mm)", "Status")]]
     first = len(rows) + 1
     stations = data["route"] + [k for k in STATIONS if k not in data["route"] and any(e["station"] == k and not e["void"] for e in entries)]
@@ -465,6 +476,8 @@ def order_workbook(con, oid, data):
     rows.append([("Total", 5), ("", 5), (total, 7, f"SUM(C{first}:C{last})"), (total / 1440, 6, f"SUM(D{first}:D{last})"), ("", 5)])
     if data.get("lager"):
         rows += [[], [("Lagerung", 5)]] + [[(storage_text(r), 0)] for r in data["lager"]]
+    if data.get("notizen"):
+        rows += [[], [("Notizen", 5)]] + [[(f"{stamp(n['zeit'] / 1000)} {n['wer']}: {n['text']}", 0)] for n in data["notizen"]]
     detail = [[(h, 2) for h in ("Station", "Mitarbeiter", "Start", "Ende", "Minuten", "Hinweis")]]
     for e in entries:
         detail.append([(STATION_NAMES.get(e["station"], e["station"]), 3), (e["name"], 3), (stamp(e["start"]), 3), (stamp(e["stop"]), 3),
@@ -697,7 +710,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = con.execute("SELECT id,data FROM orders WHERE deleted=0 ORDER BY id")
             return 200, [{"id": r["id"], **json.loads(r["data"])} for r in rows]
 
-        m = re.fullmatch(r"/api/orders/(a-[a-z0-9]{8})(/book|/restore|/storage|/material|/times\.xlsx)?", path)
+        m = re.fullmatch(r"/api/orders/(a-[a-z0-9]{8})(/book|/restore|/storage|/material|/verzinkerei|/notiz|/times\.xlsx)?", path)
         if m:
             oid, sub = m.groups()
             if sub == "/book" and method == "POST":
@@ -757,6 +770,25 @@ class Handler(BaseHTTPRequestHandler):
                 save_order(con, oid, data)
                 log(con, login, "Material erfasst", data["nr"], {"station": STATION_NAMES[station], "vorher": before, "nachher": material_text(material.get(station))})
                 return 200, {"ok": True}
+            if sub == "/verzinkerei" and method == "POST":
+                data = get_order(con, oid)
+                if "verzinken" not in data["route"]:
+                    raise Fail(400, "Dieser Auftrag wird nicht verzinkt.")
+                if user["role"] == "buchhaltung" or (allowed_stations(user) is not None and "verzinken" not in allowed_stations(user) and not office):
+                    raise Fail(403, "Dafür fehlt dir die Berechtigung.")
+                number = body.get("offerte")
+                if not isinstance(number, str) or len(number.strip()) > 100:
+                    raise Fail(400, "Offertennummer: höchstens 100 Zeichen.")
+                before, data["verzinkerei_offerte"] = data.get("verzinkerei_offerte", ""), number.strip()
+                save_order(con, oid, data)
+                log(con, login, "Offerte Verzinkerei erfasst", data["nr"], {"vorher": before, "nachher": data["verzinkerei_offerte"]})
+                return 200, {"ok": True}
+            if sub == "/notiz" and method == "POST":
+                data = get_order(con, oid)
+                note = add_note(data, user, body.get("text"))
+                save_order(con, oid, data)
+                log(con, login, "Notiz hinzugefügt", data["nr"], note)
+                return 200, {"ok": True}
             if sub == "/times.xlsx" and method == "GET":
                 if user["role"] not in ("admin", "buchhaltung"):
                     raise Fail(403, "Zeiten sieht nur die Buchhaltung.")
@@ -781,6 +813,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise Fail(400, "Der Kunde ist Pflicht.")
                 data["nr"] = next_number(con)
                 data |= {"route": clean_route(body.get("route")), "st": {}, "erstellt": int(time.time() * 1000)}
+                if str(body.get("notiz") or "").strip():
+                    add_note(data, user, body["notiz"])
                 con.execute("INSERT INTO orders(id,data) VALUES(?,?)", (oid, json.dumps(data, ensure_ascii=False)))
                 log(con, login, "Auftrag erstellt", data["nr"], data)
                 save_customer(con, login, data["kunde"], data["adresse"], data["telefon"])

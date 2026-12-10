@@ -32,7 +32,9 @@ Zum Testen eigener Änderungen: `AUFTRAG_DATEN` auf einen temporären Ordner set
 Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder `--proxy`) – so lassen.
 
 ## Fachliche Regeln
-- Stationen in Standardreihenfolge: Lasern, Scheren, Kanten, Walzen, Entgraten, Sägen, Schweissen, Bohren/Senken, Gewindeschneiden
+- Stationen in Standardreihenfolge: Lasern, Scheren, Kanten, Walzen, Entgraten, Sägen, Schweissen, Bohren/Senken, Gewindeschneiden, Verzinken, Lackieren/Pulvern, Montage
+- Verzinken: Offertennummer der Verzinkerei (`verzinkerei_offerte` im Auftrag)
+- Notizen pro Auftrag (`notizen`, nur anhängen), jede Rolle kann eine Notiz hinzufügen
 - Rollen: Admin, Büro, Werkstatt, Buchhaltung (Rechte-Tabelle in `ANLEITUNG.md`, Abschnitt 4)
 - Auftragsnummer fortlaufend automatisch (höchste + 1), nicht änderbar
 - Zeiterfassung: Start, Pause, Weiter, Fertig; Zeit zählt für die Person, die gestartet/fortgesetzt hat

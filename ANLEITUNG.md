@@ -52,6 +52,7 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 - **Mehrere feste Stationen:** In der Benutzerliste auf die Stationen der Person klicken, «Fest zugeteilt»
   ankreuzen, die Stationen ankreuzen und eine davon als «Standard» wählen. Nach dem Anmelden steht die Person
   auf der Standard-Station und kann zwischen ihren Stationen wechseln, aber nur dort buchen.
+  Mit «Alle meine Stationen» sieht sie die Aufträge aller ihrer Stationen auf einmal.
 
 | | Admin | Büro | Werkstatt | Buchhaltung |
 |---|---|---|---|---|
@@ -93,6 +94,13 @@ Verworfene Zeiten lassen sich nicht korrigieren.
   Stahl, CNS oder Alu ankreuzen, genauer beschreiben ist freiwillig («Später eintragen» geht auch, dann beim
   Auftrag «Material ändern»). Das Material steht in der Excel-Datei der Zeiten.
 - Bei der Lagerung ist die Anzahl schon auf 1 gesetzt.
+- **Notizen:** Beim Erfassen kann eine erste Notiz mitgegeben werden. Danach kann jede Person beim Auftrag mit
+  «Notiz hinzufügen» weitere anfügen. Notizen bleiben mit Zeit und Name beim Auftrag stehen, auch wenn er fertig ist,
+  und lassen sich nicht löschen. Die neueste steht auch in der Auftragsliste und alle stehen im Stunden-Excel.
+- **Verzinken:** Bei Aufträgen mit Verzinken lässt sich beim Auftrag die Offertennummer der Verzinkerei eingeben.
+  Sie ist über die Suche auffindbar und steht im Stunden-Excel.
+- Stationen: Lasern, Scheren, Kanten, Walzen, Entgraten, Sägen, Schweissen, Bohren/Senken, Gewindeschneiden,
+  Verzinken, Lackieren/Pulvern, Montage. Für die Reihenfolge ab 10 die zweistellige Zahl eintippen.
 - Was beim Scannen passiert, stellt der Admin pro Benutzer unter «Benutzer» ein. Die Auswahl «Beim Scannen» sieht nur der Admin.
 - Nach der letzten Station öffnet sich die Lager-Seite. Ohne Angabe bleibt der Auftrag bei den laufenden («Lagerort fehlt»).
 - Zeiterfassung pro Auftrag als Excel: beim Auftrag oder unter «Zeiten» (Admin und Buchhaltung).
