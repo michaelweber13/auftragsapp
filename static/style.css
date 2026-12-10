@@ -8,7 +8,7 @@ body{background:var(--bg);color:var(--fg);font:16px/1.45 var(--body)}
 main{max-width:900px;margin:0 auto;padding-block:16px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:14px}
 h1,h2{font-family:var(--head);font-weight:700;margin:0;line-height:1.1;text-wrap:balance}
 h1{font-size:30px}h2{font-size:24px}
-button,input,select,.btn{font:inherit;color:inherit;border:1px solid var(--line);background:var(--surface);border-radius:4px;padding:9px 12px;min-height:44px}
+button,input,select,textarea,.btn{font:inherit;color:inherit;border:1px solid var(--line);background:var(--surface);border-radius:4px;padding:9px 12px;min-height:44px}
 button,.btn{cursor:pointer;font-weight:600;display:inline-flex;align-items:center;justify-content:center}
 button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 button.run{background:var(--run);border-color:var(--run);color:var(--on-run)}
@@ -78,3 +78,6 @@ tr.detail td button{min-height:34px;padding:4px 10px}
 .entry.row>.panel{flex-basis:100%}
 label.check.std{font-size:14px;color:var(--muted);flex:0 0 auto}
 dialog .dhead h2{flex:1}
+textarea{resize:vertical;min-height:0;width:100%}
+label textarea{color:var(--fg)}
+.address{white-space:pre-line}

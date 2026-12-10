@@ -33,7 +33,8 @@ SCANMODES = ["", "1", "2"]
 STORE_PLACES = ["Halle 1", "Halle 2", "Kleinteile H1", "Kleinteile H2", "Draussen"]
 PACKAGING = ["Paletten", "Palette klein", "Verschlag", "Schachtel", "Lose", "Auf Holz"]
 NEEDS_SIZE = ["Verschlag", "Auf Holz"]
-TEXT_FIELDS = ["offerte", "kunde", "beschrieb", "menge", "termin"]
+TEXT_FIELDS = ["offerte", "kunde", "beschrieb", "menge", "termin", "adresse", "telefon"]
+MATERIAL_STATIONS = ["scheren", "saegen"]   # material is recorded when these are finished
 FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -89,6 +90,8 @@ def init_db():
         CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY, ts TEXT NOT NULL, login TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS log_no_update BEFORE UPDATE ON log BEGIN SELECT RAISE(ABORT,'Protokoll ist unveraenderlich'); END;
         CREATE TRIGGER IF NOT EXISTS log_no_delete BEFORE DELETE ON log BEGIN SELECT RAISE(ABORT,'Protokoll ist unveraenderlich'); END;
+        CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          adresse TEXT NOT NULL DEFAULT '', telefon TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS times(id INTEGER PRIMARY KEY, order_id TEXT NOT NULL, station TEXT NOT NULL, name TEXT NOT NULL,
           start REAL NOT NULL, stop REAL, void INTEGER NOT NULL DEFAULT 0);
         """)
@@ -110,6 +113,12 @@ def migrate(con):
         # Several fixed stations per user; so far there was only one.
         con.execute("ALTER TABLE users ADD COLUMN stations TEXT NOT NULL DEFAULT ''")
         con.execute("UPDATE users SET stations=station WHERE locked=1")
+    if not con.execute("SELECT 1 FROM customers").fetchone():
+        # Customers so far only existed as names in the orders.
+        for r in con.execute("SELECT data FROM orders WHERE deleted=0").fetchall():
+            name = json.loads(r["data"]).get("kunde", "").strip()
+            if name:
+                con.execute("INSERT OR IGNORE INTO customers(name) VALUES(?)", (name,))
     if "edited" not in [r["name"] for r in con.execute("PRAGMA table_info(times)")]:
         con.execute("ALTER TABLE times ADD COLUMN edited INTEGER NOT NULL DEFAULT 0")
 
@@ -200,7 +209,8 @@ def time_rows(con, query, status=None):
         done = r["order_id"] not in deleted and finished(o)
         if (status == "fertig" and not done) or (status == "laufend" and (done or r["order_id"] in deleted)):
             continue
-        out.append({"finished": done, "entry": r["id"], "edited": bool(r["edited"]), "id": "" if r["order_id"] in deleted else r["order_id"], "nr": o.get("nr", ""), "offerte": o.get("offerte", ""), "kunde": o.get("kunde", ""),
+        out.append({"finished": done, "termin": o.get("termin", ""), "lagerort": ", ".join(dict.fromkeys(x["ort"] for x in o.get("lager") or [])),
+                    "material": o.get("material") or {}, "entry": r["id"], "edited": bool(r["edited"]), "id": "" if r["order_id"] in deleted else r["order_id"], "nr": o.get("nr", ""), "offerte": o.get("offerte", ""), "kunde": o.get("kunde", ""),
                     "station": STATION_NAMES.get(r["station"], r["station"]), "name": r["name"], "start": r["start"],
                     "stop": r["stop"], "seconds": (r["stop"] or time.time()) - r["start"], "void": bool(r["void"])})
     return out
@@ -295,6 +305,22 @@ def clean_fields(body):
     if "kunde" in out and not out["kunde"]:
         raise Fail(400, "Der Kunde ist Pflicht.")
     return out
+
+
+def save_customer(con, login, name, adresse=None, telefon=None):
+    """Creates the customer or updates its address. Changes go into the log."""
+    name = name.strip()
+    if not name:
+        return
+    row = con.execute("SELECT * FROM customers WHERE name=?", (name,)).fetchone()
+    if not row:
+        con.execute("INSERT INTO customers(name,adresse,telefon) VALUES(?,?,?)", (name, (adresse or "").strip(), (telefon or "").strip()))
+        log(con, login, "Kunde erfasst", name, {"adresse": adresse or "", "telefon": telefon or ""})
+        return
+    new = {k: v.strip() for k, v in (("adresse", adresse), ("telefon", telefon)) if isinstance(v, str) and v.strip() != row[k]}
+    if new:
+        con.execute("UPDATE customers SET " + ", ".join(f"{k}=?" for k in new) + " WHERE id=?", (*new.values(), row["id"]))
+        log(con, login, "Kunde geändert", row["name"], {k: [row[k], v] for k, v in new.items()})
 
 
 def get_order(con, oid):
@@ -411,6 +437,8 @@ def order_workbook(con, oid, data):
     for label, value in [("Kunde", data["kunde"]), ("Offertennummer", data.get("offerte")), ("Beschrieb", data.get("beschrieb")),
                          ("Stückzahl", data.get("menge")), ("Liefertermin", date)]:
         rows.append([(label, 5), (value or "", 3)])
+    for k, text in (data.get("material") or {}).items():
+        rows.append([(f"Material {STATION_NAMES.get(k, k)}", 5), (text, 3)])
     rows += [[], [(h, 2) for h in ("Station", "Mitarbeiter", "Minuten", "Zeit (h:mm)", "Status")]]
     first = len(rows) + 1
     stations = data["route"] + [k for k in STATIONS if k not in data["route"] and any(e["station"] == k and not e["void"] for e in entries)]
@@ -660,7 +688,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = con.execute("SELECT id,data FROM orders WHERE deleted=0 ORDER BY id")
             return 200, [{"id": r["id"], **json.loads(r["data"])} for r in rows]
 
-        m = re.fullmatch(r"/api/orders/(a-[a-z0-9]{8})(/book|/restore|/storage|/times\.xlsx)?", path)
+        m = re.fullmatch(r"/api/orders/(a-[a-z0-9]{8})(/book|/restore|/storage|/material|/times\.xlsx)?", path)
         if m:
             oid, sub = m.groups()
             if sub == "/book" and method == "POST":
@@ -699,6 +727,24 @@ class Handler(BaseHTTPRequestHandler):
                 save_order(con, oid, data)
                 log(con, login, "Lagerung erfasst", data["nr"], {"vorher": before, "nachher": data["lager"]})
                 return 200, {"ok": True}
+            if sub == "/material" and method == "POST":
+                data = get_order(con, oid)
+                station, text = body.get("station"), body.get("material")
+                if station not in MATERIAL_STATIONS or station not in data["route"]:
+                    raise Fail(400, "Für diese Station wird kein Material erfasst.")
+                if user["role"] == "buchhaltung" or (allowed_stations(user) is not None and station not in allowed_stations(user)):
+                    raise Fail(403, "Dafür fehlt dir die Berechtigung.")
+                if not isinstance(text, str) or len(text.strip()) > 500:
+                    raise Fail(400, "Material: höchstens 500 Zeichen.")
+                material = data.setdefault("material", {})
+                before = material.get(station, "")
+                if text.strip():
+                    material[station] = text.strip()
+                else:
+                    material.pop(station, None)
+                save_order(con, oid, data)
+                log(con, login, "Material erfasst", data["nr"], {"station": STATION_NAMES[station], "vorher": before, "nachher": text.strip()})
+                return 200, {"ok": True}
             if sub == "/times.xlsx" and method == "GET":
                 if user["role"] not in ("admin", "buchhaltung"):
                     raise Fail(403, "Zeiten sieht nur die Buchhaltung.")
@@ -725,6 +771,7 @@ class Handler(BaseHTTPRequestHandler):
                 data |= {"route": clean_route(body.get("route")), "st": {}, "erstellt": int(time.time() * 1000)}
                 con.execute("INSERT INTO orders(id,data) VALUES(?,?)", (oid, json.dumps(data, ensure_ascii=False)))
                 log(con, login, "Auftrag erstellt", data["nr"], data)
+                save_customer(con, login, data["kunde"], data["adresse"], data["telefon"])
                 return 200, {"ok": True}
             if sub is None and method == "PATCH":
                 data = get_order(con, oid)
@@ -739,6 +786,8 @@ class Handler(BaseHTTPRequestHandler):
                         data.pop("lager", None)
                     save_order(con, oid, data)
                     log(con, login, "Auftrag geändert", nr, diff)
+                    if {"kunde", "adresse", "telefon"} & diff.keys():
+                        save_customer(con, login, data["kunde"], data.get("adresse"), data.get("telefon"))
                 return 200, {"ok": True}
             if sub is None and method == "DELETE":
                 data = get_order(con, oid)
@@ -772,6 +821,16 @@ class Handler(BaseHTTPRequestHandler):
             raise Fail(403, "Benutzer verwaltet nur der Admin.")
         if not path.startswith("/api/users"):
             need_office()
+        if path == "/api/customers" and method == "GET":
+            return 200, [dict(r) for r in con.execute("SELECT * FROM customers ORDER BY name COLLATE NOCASE")]
+        m = re.fullmatch(r"/api/customers/(\d+)", path)
+        if m and method == "PATCH":
+            row = con.execute("SELECT name FROM customers WHERE id=?", (int(m.group(1)),)).fetchone()
+            if not row:
+                raise Fail(404, "Kunde nicht gefunden.")
+            fields = clean_fields({k: body[k] for k in ("adresse", "telefon") if k in body})
+            save_customer(con, login, row["name"], fields.get("adresse"), fields.get("telefon"))
+            return 200, {"ok": True}
         if path == "/api/log" and method == "GET":
             rows = con.execute("SELECT ts,login,action,target,detail FROM log ORDER BY id DESC LIMIT 300")
             return 200, [dict(r) for r in rows]

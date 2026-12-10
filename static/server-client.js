@@ -126,7 +126,7 @@
     function addRow(old){
       const choose = (label, options, value) => { const s = select(label, [["","Bitte wählen"], ...options.map(x => [x,x])], value); s.required = true; return s; };
       const ort = choose("Lagerort", PLACES, old?.ort || ""), pack = choose("Verpackung", PACKS, old?.verpackung || "");
-      const count = el("input",{type:"number",min:1,max:99999,required:true,ariaLabel:"Anzahl",value:old?.anzahl || ""});
+      const count = el("input",{type:"number",min:1,max:99999,required:true,ariaLabel:"Anzahl",value:old?.anzahl || 1});
       const sizes = [["laenge","Länge (m)"],["breite","Breite (m)"],["hoehe","Höhe (m), freiwillig"]]
         .map(([key,label]) => [key, el("input",{type:"number",min:0.01,max:100,step:0.01,inputMode:"decimal",ariaLabel:label,value:old?.[key] || ""}), label]);
       const sizeBox = el("div",{className:"grid"}, ...sizes.map(([,input,label]) => el("label",{},label,input)));
@@ -155,6 +155,52 @@
     d.classList.add("lager");
   };
 
+  // After finishing Scheren or Sägen: which material was used. "then" runs when the window closes.
+  window.askMaterial = (order, station, then) => {
+    if (document.querySelector("dialog.material") || me.role === "buchhaltung") return then?.();
+    const text = el("textarea",{rows:4,maxLength:500,value:order.material?.[station] || "",placeholder:"z.B. Blech S235 3 mm, 2 Tafeln 1500 × 3000"});
+    const error = el("div",{className:"late",role:"alert"});
+    const f = el("form",{}, el("label",{},"Verwendetes Material",text), error,
+      el("div",{className:"row"}, el("button",{className:"primary",textContent:"Material speichern"}),
+        el("button",{type:"button",textContent:"Später eintragen",onclick:() => d.close()})));
+    f.onsubmit = async e => {
+      e.preventDefault();
+      try { await write("POST",`/api/orders/${order.id}/material`,{station,material:text.value}); say("Material gespeichert"); d.close(); }
+      catch (x) { error.textContent = x.message; }
+    };
+    const d = dialog(`Auftrag ${order.nr}: Material ${NAME[station]}`, false, el("p",{textContent:order.kunde}), f);
+    d.classList.add("material");
+    d.addEventListener("close", () => setTimeout(() => then?.()));
+    text.focus();
+  };
+
+  // ---- customers ----
+  window.customers = [];
+  async function loadCustomers(){
+    if (!me || !["admin","buero"].includes(me.role)) return;
+    try { window.customers = await api("GET","/api/customers"); } catch {}
+  }
+
+  async function showCustomers(){
+    await loadCustomers();
+    const search = el("input",{type:"search",placeholder:"Kunde suchen",ariaLabel:"Kunde suchen"}), box = el("div");
+    const draw = () => {
+      const w = search.value.trim().toLowerCase();
+      const list = window.customers.filter(c => !w || (c.name + " " + c.adresse).toLowerCase().includes(w));
+      box.replaceChildren(!list.length && el("p",{textContent:"Kein Kunde gefunden."}), ...list.map(c => {
+        const adresse = el("textarea",{rows:3,maxLength:300,value:c.adresse,ariaLabel:"Adresse von " + c.name,placeholder:"Strasse, PLZ Ort"});
+        const telefon = el("input",{value:c.telefon,maxLength:300,ariaLabel:"Telefon von " + c.name,placeholder:"Telefon / Kontakt"});
+        return el("div",{className:"entry"}, el("b",{textContent:c.name}), el("div",{className:"grid"}, adresse, telefon),
+          el("button",{type:"button",textContent:"Speichern",onclick:async () => {
+            try { await api("PATCH","/api/customers/" + c.id,{adresse:adresse.value,telefon:telefon.value}); c.adresse = adresse.value.trim(); c.telefon = telefon.value.trim(); say("Kunde gespeichert"); }
+            catch (x) { say(x.message); } }}));
+      }));
+    };
+    search.oninput = draw;
+    dialog("Kunden", true, el("span",{className:"muted",textContent:"Neue Kunden entstehen beim Erfassen eines Auftrags. Die Adresse wird dort vorgeschlagen."}), search, box);
+    draw(); search.focus();
+  }
+
   window.orderButtons = o => {
     if (!me) return [];
     const done = o.route.every(k => o.st?.[k]?.ende);
@@ -173,9 +219,10 @@
 
   function showTimes(){
     const accounting = me.role === "buchhaltung";
-    const search = el("input",{type:"search",className:"grow",placeholder:"Suchen: Auftrag, Offerte, Kunde, Mitarbeiter, Station",ariaLabel:"Zeiten durchsuchen"});
+    const search = el("input",{type:"search",className:"grow",placeholder:"Suchen: Auftrag, Offerte, Kunde, Lagerort, Mitarbeiter, Station",ariaLabel:"Zeiten durchsuchen"});
     const from = el("input",{type:"date",ariaLabel:"Von"}), to = el("input",{type:"date",ariaLabel:"Bis"});
     const status = accounting ? null : select("Welche Aufträge", [["fertig","Fertige Aufträge"],["laufend","Laufende Aufträge"],["","Alle Aufträge"]], "fertig", () => load());
+    const order = select("Sortieren nach", [["lager","Lagerort"],["termin","Liefertermin"],["nr","Auftragsnummer"],["kunde","Kunde"],["stunden","Stunden"]], "lager", () => draw());
     const link = el("a",{className:"btn",textContent:"Als Excel-Datei (CSV)"}), summary = el("p",{className:"muted"}), box = el("div");
     const opened = new Set();
     let rows = [];
@@ -190,19 +237,32 @@
       }
       // A search word may match the order or any of its entries; the whole order is shown.
       const shown = [...groups].filter(([,list]) => {
-        const text = [list[0].nr, list[0].offerte, list[0].kunde, ...list.flatMap(r => [r.name, r.station])].join(" ").toLowerCase();
+        const text = [list[0].nr, list[0].offerte, list[0].kunde, list[0].lagerort, ...list.flatMap(r => [r.name, r.station])].join(" ").toLowerCase();
         return words.every(w => text.includes(w));
-      }).sort(([,a],[,b]) => String(b[0].nr).localeCompare(String(a[0].nr),"de",{numeric:true}));
+      }).sort(([,a],[,b]) => compare(a, b));
       summary.textContent = shown.length ? `${shown.length} ${shown.length === 1 ? "Auftrag" : "Aufträge"} · Total ${hours(sum(shown.flatMap(([,l]) => l)))}` : "Keine Zeiten gefunden.";
       const lines = [];
       for (const [key,list] of shown) {
         const open = opened.has(key), o = list[0];
         const toggle = () => { open ? opened.delete(key) : opened.add(key); draw(); };
         lines.push(el("tr",{className:"order-line" + (open ? " open" : ""),tabIndex:0,onclick:toggle,onkeydown:e => { if (e.key === "Enter") toggle(); }},
-          cell((open ? "▾ " : "▸ ") + o.nr, "nr"), cell(o.kunde), cell(o.offerte || ""), cell(o.finished ? "Fertig" : "Läuft", o.finished ? "" : "late"), cell(hours(sum(list)), "num")));
-        if (open) lines.push(el("tr",{className:"detail"}, el("td",{colSpan:5}, detail(list))));
+          cell((open ? "▾ " : "▸ ") + o.nr, "nr"), cell(o.kunde), cell(o.lagerort || "–"), cell(o.termin ? o.termin.split("-").reverse().join(".") : "–"),
+          cell(o.finished ? "Fertig" : "Läuft", o.finished ? "" : "late"), cell(hours(sum(list)), "num")));
+        if (open) lines.push(el("tr",{className:"detail"}, el("td",{colSpan:6}, detail(list))));
       }
-      box.replaceChildren(shown.length ? table(["Auftrag","Kunde","Offerte","Status","Stunden"], lines, "times") : "");
+      box.replaceChildren(shown.length ? table(["Auftrag","Kunde","Lagerort","Liefertermin","Status","Stunden"], lines, "times") : "");
+    }
+    // Ties are broken by the order number, newest first.
+    function compare(a, b){
+      const x = a[0], y = b[0], byNr = String(y.nr).localeCompare(String(x.nr),"de",{numeric:true});
+      const place = o => { const i = PLACES.indexOf(o.lagerort.split(", ")[0]); return i < 0 ? 99 : i; };
+      switch (order.value) {
+        case "lager": return place(x) - place(y) || byNr;
+        case "termin": return (x.termin || "9999").localeCompare(y.termin || "9999") || byNr;
+        case "kunde": return x.kunde.localeCompare(y.kunde,"de") || byNr;
+        case "stunden": return sum(b) - sum(a) || byNr;
+        default: return byNr;
+      }
     }
 
     function detail(list){
@@ -214,7 +274,10 @@
           el("td",{}, !r.void && el("button",{type:"button",textContent:"Korrigieren",onclick:() => correct(r, line)})));
         return line;
       });
+      const o = list[0];
       return el("div",{className:"stack"},
+        o.offerte && el("div",{textContent:"Offerte: " + o.offerte}),
+        ...Object.entries(o.material || {}).map(([k,t]) => el("div",{textContent:`Material ${NAME[k] || k}: ${t}`})),
         table(["Station","Mitarbeiter","Stunden"], stations.map(name => { const mine = list.filter(r => r.station === name);
           return el("tr",{}, cell(name), cell([...new Set(mine.map(r => r.name))].join(", ")), cell(hours(sum(mine)), "num")); })),
         table(["Station","Mitarbeiter","Start","Ende","Dauer","Hinweis",""], entries),
@@ -253,7 +316,7 @@
     from.onchange = to.onchange = load; search.oninput = draw;
     dialog(accounting ? "Zeiten der fertigen Aufträge" : "Zeiten", true,
       el("div",{className:"row"}, search),
-      el("div",{className:"row"}, el("label",{},"Von",from), el("label",{},"Bis",to), status && el("label",{},"Anzeigen",status), link),
+      el("div",{className:"row"}, el("label",{},"Sortieren nach",order), el("label",{},"Von",from), el("label",{},"Bis",to), status && el("label",{},"Anzeigen",status), link),
       summary, box);
     d_focus(search);
     load();
@@ -289,6 +352,7 @@
   async function write(method, path, body){
     try { await api(method, path, body); }
     catch (x) { setTimeout(() => say(x.message)); throw x; }
+    if (path.startsWith("/api/orders/") && (method === "PUT" || method === "PATCH")) loadCustomers();
     await refresh();
   }
   const db = { collection: () => ({
@@ -358,10 +422,11 @@
     document.getElementById("wer").value = me.name;
     const nav = (text, onclick) => el("button",{type:"button",textContent:text,onclick});
     document.getElementById("menu").append(
-      ...[(me.role === "admin" || me.role === "buchhaltung") && nav("Zeiten", showTimes), office && nav("Protokoll", showLog), me.role === "admin" && nav("Benutzer", showUsers), office && nav("Gelöschte", showDeleted)].filter(Boolean),
+      ...[(me.role === "admin" || me.role === "buchhaltung") && nav("Zeiten", showTimes), office && nav("Kunden", showCustomers), office && nav("Protokoll", showLog), me.role === "admin" && nav("Benutzer", showUsers), office && nav("Gelöschte", showDeleted)].filter(Boolean),
       nav("Passwort ändern", () => changePassword(false)),
       nav("Abmelden", async () => { await api("POST","/api/logout",{}); location.reload(); }));
     applyStation();
+    await loadCustomers();
     signedIn();
   }
 

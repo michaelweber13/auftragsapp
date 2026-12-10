@@ -74,6 +74,8 @@ sonst läuft die Zeit weiter (auch über Nacht). «1 Scan = Fertig» erfasst kei
 Unter **«Zeiten»** steht pro Auftrag eine Zeile mit dem Total; ein Klick darauf zeigt die Stunden pro Station
 und alle Einträge. Das Suchfeld oben findet Auftrag, Offerte, Kunde, Mitarbeiter und Station. Die Buchhaltung
 sieht nur fertige Aufträge (alle Stationen fertig und Lagerort erfasst); der Admin kann umschalten.
+Sortiert ist nach Lagerort (Reihenfolge Halle 1, Halle 2, Kleinteile H1, Kleinteile H2, Draussen); umstellbar auf
+Liefertermin, Auftragsnummer, Kunde oder Stunden.
 
 **Zeiten korrigieren** (Admin und Buchhaltung): unter «Zeiten» beim Eintrag auf «Korrigieren», Start und Ende
 anpassen und einen Grund angeben. Alte und neue Zeit und der Grund kommen ins Protokoll, der Eintrag ist danach
@@ -84,6 +86,12 @@ Verworfene Zeiten lassen sich nicht korrigieren.
 ## Auftragsnummer, Scannen, Lagerung
 - Die Auftragsnummer wird fortlaufend vergeben (höchste bisherige Zahl + 1) und kann nicht geändert werden.
 - Bei «Auftrag bearbeiten» lassen sich auch die Stationen und ihre Reihenfolge ändern.
+- **Kunden:** Beim Erfassen schlägt das Feld «Kunde» bekannte Kunden vor. Wird einer gewählt, werden
+  Lieferadresse und Telefon übernommen. Neue Kunden und geänderte Adressen werden beim Speichern des Auftrags
+  gemerkt. Unter «Kunden» (Admin und Büro) lassen sich Adressen nachträglich ändern. Die Adresse steht beim Auftrag.
+- **Material:** Wird Scheren oder Sägen als fertig gemeldet, öffnet sich ein Fenster für das verwendete Material
+  («Später eintragen» geht auch, dann beim Auftrag «Material ändern»). Das Material steht in der Excel-Datei der Zeiten.
+- Bei der Lagerung ist die Anzahl schon auf 1 gesetzt.
 - Was beim Scannen passiert, stellt der Admin pro Benutzer unter «Benutzer» ein. Die Auswahl «Beim Scannen» sieht nur der Admin.
 - Nach der letzten Station öffnet sich die Lager-Seite. Ohne Angabe bleibt der Auftrag bei den laufenden («Lagerort fehlt»).
 - Zeiterfassung pro Auftrag als Excel: beim Auftrag oder unter «Zeiten» (Admin und Buchhaltung).

@@ -164,7 +164,10 @@ function renderForm(v, old){
   const form = el("form",{id:"newform",className:"panel"},
     el("h2",{textContent: old ? `Auftrag ${old.nr} bearbeiten` : "Neuer Auftrag"}),
     !old && el("span",{className:"muted",textContent:"Die Auftragsnummer wird beim Speichern automatisch vergeben."}),
-    el("div",{className:"grid"}, field("offerte","Offertennummer","text"), field("kunde","Kunde","text",true), field("beschrieb","Beschrieb","text"), field("menge","Stückzahl","number"), field("termin","Liefertermin","date")),
+    el("div",{className:"grid"}, field("offerte","Offertennummer","text"), customerField(old), field("beschrieb","Beschrieb","text"), field("menge","Stückzahl","number"), field("termin","Liefertermin","date")),
+    el("div",{className:"grid"},
+      el("label",{}, "Lieferadresse", el("textarea",{name:"adresse",id:"f-adresse",rows:3,maxLength:300,value:old?.adresse || "",placeholder:"Strasse, PLZ Ort"})),
+      field("telefon","Telefon / Kontakt","text")),
     el("label",{className:"check"}, el("input",{type:"checkbox",name:"express",id:"f-express",checked:!!old?.express}), "Express"),
     old && el("b",{textContent:"Stationen"}),
     routeEditor(picked),
@@ -175,7 +178,7 @@ function renderForm(v, old){
     if (!db) return say("Speichern ist hier nicht möglich.");
     if (!r.length) return say("Wähle mindestens eine Station.");
     const get = k => String(f.get(k) || "").trim();
-    const fields = {offerte:get("offerte"),express:f.has("express"),kunde:get("kunde"),beschrieb:get("beschrieb"),menge:get("menge"),termin:get("termin")};
+    const fields = {offerte:get("offerte"),express:f.has("express"),kunde:get("kunde"),beschrieb:get("beschrieb"),menge:get("menge"),termin:get("termin"),adresse:get("adresse"),telefon:get("telefon")};
     const id = old ? old.id : "a-" + Math.random().toString(36).slice(2,10).padEnd(8,"0");
     const ref = db.collection("auftraege").doc(id);
     const btn = e.submitter; btn.disabled = true;
@@ -203,11 +206,29 @@ async function book(o, k, patch, text){
 }
 
 // After the last station the storage page opens.
-function afterDone(id,k){
-  const o = orders.find(x => x.id === id);
-  if (o && isDone(o) && !o.lager?.length) window.askStorage?.(o,k);
+// Customer name with suggestions of known customers; choosing one fills in its address.
+function customerField(old){
+  const list = el("datalist",{id:"kunden"}, ...(window.customers || []).map(c => el("option",{value:c.name})));
+  const input = el("input",{name:"kunde",type:"text",required:true,id:"f-kunde",value:old?.kunde || "",autocomplete:"off"});
+  input.setAttribute("list","kunden");
+  input.onchange = () => {
+    const c = (window.customers || []).find(x => x.name.toLowerCase() === input.value.trim().toLowerCase());
+    if (!c) return;
+    input.value = c.name;
+    for (const k of ["adresse","telefon"]) if (c[k] && !$("f-"+k).value.trim()) $("f-"+k).value = c[k];
+  };
+  return el("label",{}, "Kunde", input, list);
 }
 
+const MATERIAL = ["scheren","saegen"];
+
+function afterDone(id,k){
+  const storage = () => { const o = orders.find(x => x.id === id); if (o && isDone(o) && !o.lager?.length) window.askStorage?.(o,k); };
+  const o = orders.find(x => x.id === id);
+  // Scheren and Sägen first ask for the material, then the storage page may follow.
+  if (o && MATERIAL.includes(k) && window.askMaterial) return window.askMaterial(o, k, storage);
+  storage();
+}
 function renderOrder(v){
   const o = orders.find(x => x.id === currentId);
   v.append(el("div",{className:"row"}, el("button",{textContent:"← Alle Aufträge",onclick:() => go("list")})));
@@ -228,6 +249,11 @@ function renderOrder(v){
     o.express && el("span",{className:"tag",textContent:"EXPRESS"}),
     el("h2",{textContent:`${o.nr} · ${o.kunde}`}),
     el("div",{textContent:details(o)}), dateLine(o),
+    o.adresse && el("div",{className:"address",textContent:"Lieferadresse: " + o.adresse}),
+    o.telefon && el("div",{textContent:"Telefon / Kontakt: " + o.telefon}),
+    ...route(o).filter(k => MATERIAL.includes(k) && (o.material?.[k] || stepState(o,k) === 2)).map(k => el("div",{className:"row"},
+      el("span",{className:"grow",textContent:`Material ${NAME[k]}: ${o.material?.[k] || "noch nicht erfasst"}`}),
+      mayBook(k) && window.askMaterial && el("button",{type:"button",textContent:"Material ändern",onclick:() => window.askMaterial(o,k)}))),
     ...(o.lager || []).map(r => el("div",{textContent:"Lagerung: " + storageText(r)})),
     isDone(o) && !o.lager?.length && el("div",{className:"late",textContent:"Lagerort fehlt noch."}),
     ...(window.orderButtons?.(o) || []),
