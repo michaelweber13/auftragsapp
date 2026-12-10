@@ -63,7 +63,7 @@ Passwort des Admins vergessen: `python3 server.py passwort admin`.
 Eine Anmeldung gilt 12 Stunden. Nach 5 Fehlversuchen ist ein Name 15 Minuten gesperrt.
 
 ## Zeiterfassung
-Beim Scannen «1. Scan Start, 2. Scan Fertig» wählen. «Pause» und «Weiter» gibt es beim Auftrag.
+Dafür stellt der Admin beim Benutzer «Scan: Start, dann Fertig» ein. «Pause» und «Weiter» gibt es beim Auftrag.
 Die Zeit zählt für die Person, die gestartet bzw. fortgesetzt hat. Pausen müssen gedrückt werden,
 sonst läuft die Zeit weiter (auch über Nacht). «1 Scan = Fertig» erfasst keine Zeit.
 «Zurücksetzen» nimmt die Zeit aus dem Total; sie bleibt als «verworfen» sichtbar.
@@ -76,7 +76,7 @@ Verworfene Zeiten lassen sich nicht korrigieren.
 
 ## Auftragsnummer, Scannen, Lagerung
 - Die Auftragsnummer wird fortlaufend vergeben (höchste bisherige Zahl + 1) und kann nicht geändert werden.
-- Was beim Scannen passiert, stellt der Admin pro Benutzer unter «Benutzer» ein.
+- Was beim Scannen passiert, stellt der Admin pro Benutzer unter «Benutzer» ein. Die Auswahl «Beim Scannen» sieht nur der Admin.
 - Nach der letzten Station öffnet sich die Lager-Seite. Ohne Angabe bleibt der Auftrag bei den laufenden («Lagerort fehlt»).
 - Zeiterfassung pro Auftrag als Excel: beim Auftrag oder unter «Zeiten» (Admin und Buchhaltung).
 

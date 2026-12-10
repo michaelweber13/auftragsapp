@@ -311,6 +311,8 @@
     try { chosen = localStorage.getItem("auto"); } catch {}
     auto.value = window.scanFixed || chosen === null ? me.scanmode : chosen;
     auto.disabled = window.scanFixed || !station.value;
+    // Only the admin sees the scan setting; for everyone else it is fixed in the user settings.
+    auto.closest("label").hidden = me.role !== "admin";
     station.disabled = me.locked;
     window.mayBook = k => me.role !== "buchhaltung" && (!me.locked || k === me.station);
   }
