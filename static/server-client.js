@@ -1,4 +1,5 @@
 // Connects the app to the own server: login, data, user management, log and camera.
+const VERSION = "2026-12-10.4";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -156,22 +157,26 @@
   };
 
   // After finishing Scheren or Sägen: which material was used. "then" runs when the window closes.
+  const KINDS = ["Stahl","CNS","Alu"];
   window.askMaterial = (order, station, then) => {
     if (document.querySelector("dialog.material") || me.role === "buchhaltung") return then?.();
-    const text = el("textarea",{rows:4,maxLength:500,value:order.material?.[station] || "",placeholder:"z.B. Blech S235 3 mm, 2 Tafeln 1500 × 3000"});
+    const old = order.material?.[station], oldText = typeof old === "string" ? old : old?.text || "";
+    const boxes = KINDS.map(k => el("input",{type:"checkbox",value:k,checked:!!old?.arten?.includes(k)}));
+    const text = el("textarea",{rows:3,maxLength:500,value:oldText,placeholder:"z.B. Blech 3 mm, 2 Tafeln 1500 × 3000"});
     const error = el("div",{className:"late",role:"alert"});
-    const f = el("form",{}, el("label",{},"Verwendetes Material",text), error,
+    const f = el("form",{}, el("div",{className:"row kinds"}, ...boxes.map(b => el("label",{className:"check"}, b, b.value))),
+      el("label",{},"Genauer (freiwillig)",text), error,
       el("div",{className:"row"}, el("button",{className:"primary",textContent:"Material speichern"}),
         el("button",{type:"button",textContent:"Später eintragen",onclick:() => d.close()})));
     f.onsubmit = async e => {
       e.preventDefault();
-      try { await write("POST",`/api/orders/${order.id}/material`,{station,material:text.value}); say("Material gespeichert"); d.close(); }
+      try { await write("POST",`/api/orders/${order.id}/material`,{station,arten:boxes.filter(b => b.checked).map(b => b.value),text:text.value}); say("Material gespeichert"); d.close(); }
       catch (x) { error.textContent = x.message; }
     };
     const d = dialog(`Auftrag ${order.nr}: Material ${NAME[station]}`, false, el("p",{textContent:order.kunde}), f);
     d.classList.add("material");
     d.addEventListener("close", () => setTimeout(() => then?.()));
-    text.focus();
+    boxes[0].focus();
   };
 
   // ---- customers ----
@@ -255,11 +260,11 @@
     // Ties are broken by the order number, newest first.
     function compare(a, b){
       const x = a[0], y = b[0], byNr = String(y.nr).localeCompare(String(x.nr),"de",{numeric:true});
-      const place = o => { const i = PLACES.indexOf(o.lagerort.split(", ")[0]); return i < 0 ? 99 : i; };
+      const place = o => { const i = PLACES.indexOf((o.lagerort || "").split(", ")[0]); return i < 0 ? 99 : i; };
       switch (order.value) {
         case "lager": return place(x) - place(y) || byNr;
         case "termin": return (x.termin || "9999").localeCompare(y.termin || "9999") || byNr;
-        case "kunde": return x.kunde.localeCompare(y.kunde,"de") || byNr;
+        case "kunde": return String(x.kunde || "").localeCompare(y.kunde,"de") || byNr;
         case "stunden": return sum(b) - sum(a) || byNr;
         default: return byNr;
       }
@@ -277,7 +282,7 @@
       const o = list[0];
       return el("div",{className:"stack"},
         o.offerte && el("div",{textContent:"Offerte: " + o.offerte}),
-        ...Object.entries(o.material || {}).map(([k,t]) => el("div",{textContent:`Material ${NAME[k] || k}: ${t}`})),
+        ...Object.entries(o.material || {}).map(([k,m]) => el("div",{textContent:`Material ${NAME[k] || k}: ${materialText(m)}`})),
         table(["Station","Mitarbeiter","Stunden"], stations.map(name => { const mine = list.filter(r => r.station === name);
           return el("tr",{}, cell(name), cell([...new Set(mine.map(r => r.name))].join(", ")), cell(hours(sum(mine)), "num")); })),
         table(["Station","Mitarbeiter","Start","Ende","Dauer","Hinweis",""], entries),
@@ -408,7 +413,11 @@
     document.getElementById("kamera").onclick = camera;
     // Without HTTPS (home network test) browsers block the live camera; the photo button still works.
     document.getElementById("kamera").hidden = !window.isSecureContext;
-    try { me = await api("GET","/api/me"); }
+    try {
+      me = await api("GET","/api/me");
+      // An old server process still running with the new files gives strange errors.
+      if (me.version !== VERSION) { const m = document.getElementById("msg"); m.textContent = "Achtung: Der Server läuft noch mit einer alten Version. Bitte das Server-Fenster schliessen und «Test starten» neu öffnen."; m.hidden = false; m.style.background = "var(--late)"; }
+    }
     catch (x) {
       if (x.status !== 401) { setTimeout(boot, 5000); return; }
       return form("Anmelden", false, [["login","Name","text","username"],["password","Passwort","password","current-password"]], "Anmelden",

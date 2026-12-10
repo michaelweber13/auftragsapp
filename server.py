@@ -46,6 +46,8 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
+VERSION = "2026-12-10.4"     # same value in static/server-client.js; tells when an old server is still running
+MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
 
@@ -323,6 +325,13 @@ def save_customer(con, login, name, adresse=None, telefon=None):
         log(con, login, "Kunde geändert", row["name"], {k: [row[k], v] for k, v in new.items()})
 
 
+def material_text(value):
+    """Material of one station as text, e.g. "Stahl, CNS · Blech 3 mm". Older entries are plain text."""
+    if not value or isinstance(value, str):
+        return value or ""
+    return " · ".join(x for x in (", ".join(value.get("arten", [])), value.get("text", "")) if x)
+
+
 def get_order(con, oid):
     row = con.execute("SELECT data FROM orders WHERE id=? AND deleted=0", (oid,)).fetchone()
     if not row:
@@ -437,8 +446,8 @@ def order_workbook(con, oid, data):
     for label, value in [("Kunde", data["kunde"]), ("Offertennummer", data.get("offerte")), ("Beschrieb", data.get("beschrieb")),
                          ("Stückzahl", data.get("menge")), ("Liefertermin", date)]:
         rows.append([(label, 5), (value or "", 3)])
-    for k, text in (data.get("material") or {}).items():
-        rows.append([(f"Material {STATION_NAMES.get(k, k)}", 5), (text, 3)])
+    for k, value in (data.get("material") or {}).items():
+        rows.append([(f"Material {STATION_NAMES.get(k, k)}", 5), (material_text(value), 3)])
     rows += [[], [(h, 2) for h in ("Station", "Mitarbeiter", "Minuten", "Zeit (h:mm)", "Status")]]
     first = len(rows) + 1
     stations = data["route"] + [k for k in STATIONS if k not in data["route"] and any(e["station"] == k and not e["void"] for e in entries)]
@@ -665,7 +674,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise Fail(403, "Dafür fehlt dir die Berechtigung.")
 
         if path == "/api/me" and method == "GET":
-            return 200, {"login": login, "name": user["name"], "role": user["role"], "mustChange": bool(user["must_change"]),
+            return 200, {"version": VERSION, "login": login, "name": user["name"], "role": user["role"], "mustChange": bool(user["must_change"]),
                          "station": user["station"], "scanmode": user["scanmode"], "locked": allowed_stations(user) is not None,
                          "stations": allowed_stations(user) or []}
         if path == "/api/logout" and method == "POST":
@@ -729,21 +738,24 @@ class Handler(BaseHTTPRequestHandler):
                 return 200, {"ok": True}
             if sub == "/material" and method == "POST":
                 data = get_order(con, oid)
-                station, text = body.get("station"), body.get("material")
+                station, text, kinds = body.get("station"), body.get("text", ""), body.get("arten", [])
                 if station not in MATERIAL_STATIONS or station not in data["route"]:
                     raise Fail(400, "Für diese Station wird kein Material erfasst.")
                 if user["role"] == "buchhaltung" or (allowed_stations(user) is not None and station not in allowed_stations(user)):
                     raise Fail(403, "Dafür fehlt dir die Berechtigung.")
                 if not isinstance(text, str) or len(text.strip()) > 500:
                     raise Fail(400, "Material: höchstens 500 Zeichen.")
+                if not isinstance(kinds, list) or any(k not in MATERIAL_TYPES for k in kinds):
+                    raise Fail(400, "Unbekannte Materialart.")
                 material = data.setdefault("material", {})
-                before = material.get(station, "")
-                if text.strip():
-                    material[station] = text.strip()
+                before = material_text(material.get(station))
+                entry = {"arten": [k for k in MATERIAL_TYPES if k in kinds], "text": text.strip()}
+                if entry["arten"] or entry["text"]:
+                    material[station] = entry
                 else:
                     material.pop(station, None)
                 save_order(con, oid, data)
-                log(con, login, "Material erfasst", data["nr"], {"station": STATION_NAMES[station], "vorher": before, "nachher": text.strip()})
+                log(con, login, "Material erfasst", data["nr"], {"station": STATION_NAMES[station], "vorher": before, "nachher": material_text(material.get(station))})
                 return 200, {"ok": True}
             if sub == "/times.xlsx" and method == "GET":
                 if user["role"] not in ("admin", "buchhaltung"):
@@ -938,7 +950,10 @@ def start(args):
             log(con, "konsole", "Benutzer erstellt", "admin")
             print(f"\nErster Start. Anmelden mit  Login: admin  Passwort: {password}\n(wird nur jetzt angezeigt)\n", flush=True)
     Handler.secure = not (args.heimnetz or (args.test and not args.cert))
-    server = Server((host, port), Handler)
+    try:
+        server = Server((host, port), Handler)
+    except OSError:
+        sys.exit(f"\nPort {port} ist besetzt. Läuft die App schon in einem anderen Fenster? Dieses zuerst schliessen (Ctrl + C).")
     server.local_only = args.heimnetz
     if args.cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

@@ -211,16 +211,21 @@ function customerField(old){
   const list = el("datalist",{id:"kunden"}, ...(window.customers || []).map(c => el("option",{value:c.name})));
   const input = el("input",{name:"kunde",type:"text",required:true,id:"f-kunde",value:old?.kunde || "",autocomplete:"off"});
   input.setAttribute("list","kunden");
-  input.onchange = () => {
+  // Filled in as soon as the typed name matches a known customer, also when picked from the suggestions.
+  let filled = null;
+  input.oninput = input.onchange = () => {
     const c = (window.customers || []).find(x => x.name.toLowerCase() === input.value.trim().toLowerCase());
-    if (!c) return;
-    input.value = c.name;
-    for (const k of ["adresse","telefon"]) if (c[k] && !$("f-"+k).value.trim()) $("f-"+k).value = c[k];
+    if (!c || c === filled) return;
+    filled = c;
+    for (const k of ["adresse","telefon"]) if (c[k] && (!$("f-"+k).value.trim() || $("f-"+k).dataset.auto)) { $("f-"+k).value = c[k]; $("f-"+k).dataset.auto = "1"; }
+    if (input.value !== c.name && document.activeElement !== input) input.value = c.name;
   };
   return el("label",{}, "Kunde", input, list);
 }
 
 const MATERIAL = ["scheren","saegen"];
+// "Stahl, CNS · Blech 3 mm"; older entries are plain text.
+const materialText = m => !m ? "" : typeof m === "string" ? m : [m.arten?.join(", "), m.text].filter(Boolean).join(" · ");
 
 function afterDone(id,k){
   const storage = () => { const o = orders.find(x => x.id === id); if (o && isDone(o) && !o.lager?.length) window.askStorage?.(o,k); };
@@ -252,7 +257,7 @@ function renderOrder(v){
     o.adresse && el("div",{className:"address",textContent:"Lieferadresse: " + o.adresse}),
     o.telefon && el("div",{textContent:"Telefon / Kontakt: " + o.telefon}),
     ...route(o).filter(k => MATERIAL.includes(k) && (o.material?.[k] || stepState(o,k) === 2)).map(k => el("div",{className:"row"},
-      el("span",{className:"grow",textContent:`Material ${NAME[k]}: ${o.material?.[k] || "noch nicht erfasst"}`}),
+      el("span",{className:"grow",textContent:`Material ${NAME[k]}: ${materialText(o.material?.[k]) || "noch nicht erfasst"}`}),
       mayBook(k) && window.askMaterial && el("button",{type:"button",textContent:"Material ändern",onclick:() => window.askMaterial(o,k)}))),
     ...(o.lager || []).map(r => el("div",{textContent:"Lagerung: " + storageText(r)})),
     isDone(o) && !o.lager?.length && el("div",{className:"late",textContent:"Lagerort fehlt noch."}),

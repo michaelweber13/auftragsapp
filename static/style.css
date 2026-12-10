@@ -81,3 +81,4 @@ dialog .dhead h2{flex:1}
 textarea{resize:vertical;min-height:0;width:100%}
 label textarea{color:var(--fg)}
 .address{white-space:pre-line}
+dialog .kinds label.check{font-size:18px;font-weight:600}

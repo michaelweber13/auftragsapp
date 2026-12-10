@@ -89,15 +89,17 @@ Verworfene Zeiten lassen sich nicht korrigieren.
 - **Kunden:** Beim Erfassen schlägt das Feld «Kunde» bekannte Kunden vor. Wird einer gewählt, werden
   Lieferadresse und Telefon übernommen. Neue Kunden und geänderte Adressen werden beim Speichern des Auftrags
   gemerkt. Unter «Kunden» (Admin und Büro) lassen sich Adressen nachträglich ändern. Die Adresse steht beim Auftrag.
-- **Material:** Wird Scheren oder Sägen als fertig gemeldet, öffnet sich ein Fenster für das verwendete Material
-  («Später eintragen» geht auch, dann beim Auftrag «Material ändern»). Das Material steht in der Excel-Datei der Zeiten.
+- **Material:** Wird Scheren oder Sägen als fertig gemeldet, öffnet sich ein Fenster für das verwendete Material:
+  Stahl, CNS oder Alu ankreuzen, genauer beschreiben ist freiwillig («Später eintragen» geht auch, dann beim
+  Auftrag «Material ändern»). Das Material steht in der Excel-Datei der Zeiten.
 - Bei der Lagerung ist die Anzahl schon auf 1 gesetzt.
 - Was beim Scannen passiert, stellt der Admin pro Benutzer unter «Benutzer» ein. Die Auswahl «Beim Scannen» sieht nur der Admin.
 - Nach der letzten Station öffnet sich die Lager-Seite. Ohne Angabe bleibt der Auftrag bei den laufenden («Lagerort fehlt»).
 - Zeiterfassung pro Auftrag als Excel: beim Auftrag oder unter «Zeiten» (Admin und Buchhaltung).
 
 ## Neue Version einspielen
-1. App beenden (`Ctrl` + `C`).
+1. App beenden (`Ctrl` + `C`) und das Fenster schliessen. Läuft noch die alte Version, meldet die App
+   «Der Server läuft noch mit einer alten Version».
 2. Neues ZIP entpacken.
 3. Den Ordner `daten` aus dem alten Ordner in den neuen kopieren (dort liegen alle Aufträge und Benutzer).
 4. `python3 server.py scanner-laden`, dann wie gewohnt starten.
