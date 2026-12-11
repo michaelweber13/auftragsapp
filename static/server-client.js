@@ -1,5 +1,5 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-10.5";   // same value as in server.py
+const VERSION = "2026-12-11.1";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -201,25 +201,52 @@ const VERSION = "2026-12-10.5";   // same value as in server.py
     try { window.customers = await api("GET","/api/customers"); } catch {}
   }
 
+  // One customer: address and any number of contact persons.
+  function customerForm(c, onsave){
+    const adresse = el("textarea",{rows:3,maxLength:300,value:c?.adresse || "",ariaLabel:"Adresse",placeholder:"Strasse, PLZ Ort"});
+    const name = c ? null : el("input",{maxLength:300,required:true,placeholder:"Name des Kunden",ariaLabel:"Name des Kunden"});
+    const rows = el("div",{className:"stack"});
+    const FIELDS = [["name","Name"],["funktion","Funktion"],["telefon","Telefon"],["email","E-Mail"]];
+    const addRow = k => {
+      const inputs = FIELDS.map(([f,label]) => el("input",{maxLength:100,value:k?.[f] || "",placeholder:label,ariaLabel:label,type:f === "email" ? "email" : "text"}));
+      const row = el("div",{className:"contact"}, ...inputs, el("button",{type:"button",textContent:"✕",title:"Kontakt entfernen",ariaLabel:"Kontakt entfernen",onclick:() => row.remove()}));
+      row.read = () => Object.fromEntries(FIELDS.map(([f],i) => [f, inputs[i].value.trim()]));
+      rows.append(row);
+    };
+    (c?.kontakte?.length ? c.kontakte : [null]).forEach(addRow);
+    const f = el("form",{className:"entry"},
+      c ? el("b",{textContent:c.name}) : name,
+      el("label",{},"Adresse",adresse),
+      el("span",{className:"muted",textContent:"Kontaktpersonen"}), rows,
+      el("div",{className:"row"}, el("button",{type:"button",textContent:"+ Kontakt",onclick:() => addRow()}), el("button",{className:"primary",textContent:c ? "Speichern" : "Kunde anlegen"})));
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const kontakte = [...rows.children].map(r => r.read()).filter(k => Object.values(k).some(Boolean));
+      try {
+        if (c) await api("PATCH","/api/customers/" + c.id,{adresse:adresse.value,kontakte});
+        else await api("POST","/api/customers",{name:name.value,adresse:adresse.value,kontakte});
+        say(c ? "Kunde gespeichert" : "Kunde angelegt"); await loadCustomers(); onsave?.();
+      } catch (x) { say(x.message); }
+    };
+    return f;
+  }
+
   async function showCustomers(){
     await loadCustomers();
-    const search = el("input",{type:"search",placeholder:"Kunde suchen",ariaLabel:"Kunde suchen"}), box = el("div");
+    const search = el("input",{type:"search",className:"grow",placeholder:"Kunde, Adresse oder Kontakt suchen",ariaLabel:"Kunde suchen"}), box = el("div");
+    const fresh = el("div");
     const draw = () => {
       const w = search.value.trim().toLowerCase();
-      const list = window.customers.filter(c => !w || (c.name + " " + c.adresse).toLowerCase().includes(w));
-      box.replaceChildren(!list.length && el("p",{textContent:"Kein Kunde gefunden."}), ...list.map(c => {
-        const adresse = el("textarea",{rows:3,maxLength:300,value:c.adresse,ariaLabel:"Adresse von " + c.name,placeholder:"Strasse, PLZ Ort"});
-        const telefon = el("input",{value:c.telefon,maxLength:300,ariaLabel:"Telefon von " + c.name,placeholder:"Telefon / Kontakt"});
-        return el("div",{className:"entry"}, el("b",{textContent:c.name}), el("div",{className:"grid"}, adresse, telefon),
-          el("button",{type:"button",textContent:"Speichern",onclick:async () => {
-            try { await api("PATCH","/api/customers/" + c.id,{adresse:adresse.value,telefon:telefon.value}); c.adresse = adresse.value.trim(); c.telefon = telefon.value.trim(); say("Kunde gespeichert"); }
-            catch (x) { say(x.message); } }}));
-      }));
+      const list = window.customers.filter(c => !w || [c.name, c.adresse, ...c.kontakte.map(contactText)].join(" ").toLowerCase().includes(w));
+      box.replaceChildren(...(list.length ? list.map(c => customerForm(c, draw)) : [el("p",{textContent:"Kein Kunde gefunden."})]));
     };
     search.oninput = draw;
-    dialog("Kunden", true, el("span",{className:"muted",textContent:"Neue Kunden entstehen beim Erfassen eines Auftrags. Die Adresse wird dort vorgeschlagen."}), search, box);
+    dialog("Kunden", true,
+      el("div",{className:"row"}, search, el("button",{type:"button",className:"primary",textContent:"Neuer Kunde",onclick:() => fresh.replaceChildren(customerForm(null, () => { fresh.replaceChildren(); draw(); }))})),
+      fresh, box);
     draw(); search.focus();
   }
+
 
   window.orderButtons = o => {
     if (!me) return [];
@@ -452,6 +479,7 @@ const VERSION = "2026-12-10.5";   // same value as in server.py
       nav("Passwort ändern", () => changePassword(false)),
       nav("Abmelden", async () => { await api("POST","/api/logout",{}); location.reload(); }));
     applyStation();
+    if (me.role === "buchhaltung") window.setScope?.("fertig");
     await loadCustomers();
     signedIn();
   }
@@ -466,14 +494,13 @@ const VERSION = "2026-12-10.5";   // same value as in server.py
     if (me.locked) for (const o of [...station.options]) if (!me.stations.includes(o.value) && !(several && !o.value)) o.remove();
     if (several) { station.options[0].textContent = "Alle meine Stationen"; window.myStations = me.stations; }
     if (!done || (me.locked && !me.stations.includes(station.value) && !(several && !station.value))) { station.value = me.station; station.dispatchEvent(new Event("change")); }
-    // What a scan does is set by the admin for each user; only admins can switch it here.
-    window.scanFixed = me.role !== "admin";
+    // What a scan does is set by the admin for each user under «Benutzer», also for the admin.
+    window.scanFixed = true;
     let chosen = null;
     try { chosen = localStorage.getItem("auto"); } catch {}
     auto.value = window.scanFixed || chosen === null ? me.scanmode : chosen;
     auto.disabled = window.scanFixed || !station.value;
-    // Only the admin sees the scan setting; for everyone else it is fixed in the user settings.
-    auto.closest("label").hidden = me.role !== "admin";
+    auto.closest("label").hidden = true;
     station.disabled = me.locked && me.stations.length < 2;
     window.mayBook = k => me.role !== "buchhaltung" && (!me.locked || me.stations.includes(k));
   }

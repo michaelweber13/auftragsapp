@@ -87,9 +87,10 @@ Verworfene Zeiten lassen sich nicht korrigieren.
 ## Auftragsnummer, Scannen, Lagerung
 - Die Auftragsnummer wird fortlaufend vergeben (höchste bisherige Zahl + 1) und kann nicht geändert werden.
 - Bei «Auftrag bearbeiten» lassen sich auch die Stationen und ihre Reihenfolge ändern.
-- **Kunden:** Beim Erfassen schlägt das Feld «Kunde» bekannte Kunden vor. Wird einer gewählt, werden
-  Lieferadresse und Telefon übernommen. Neue Kunden und geänderte Adressen werden beim Speichern des Auftrags
-  gemerkt. Unter «Kunden» (Admin und Büro) lassen sich Adressen nachträglich ändern. Die Adresse steht beim Auftrag.
+- **Kunden:** Beim Erfassen schlägt das Feld «Kunde» bekannte Kunden vor. Wird einer gewählt, wird die
+  Lieferadresse übernommen, und das Feld «Kontaktperson» schlägt die Kontakte dieses Kunden vor.
+  Unter «Kunden» (Admin und Büro) lassen sich Kunden anlegen und pro Kunde mehrere Kontaktpersonen
+  (Name, Funktion, Telefon, E-Mail) erfassen. Neue Kunden, Adressen und Kontaktpersonen aus Aufträgen werden gemerkt.
 - **Material:** Wird Scheren oder Sägen als fertig gemeldet, öffnet sich ein Fenster für das verwendete Material:
   Stahl, CNS oder Alu ankreuzen, genauer beschreiben ist freiwillig («Später eintragen» geht auch, dann beim
   Auftrag «Material ändern»). Das Material steht in der Excel-Datei der Zeiten.
@@ -99,9 +100,13 @@ Verworfene Zeiten lassen sich nicht korrigieren.
   und lassen sich nicht löschen. Die neueste steht auch in der Auftragsliste und alle stehen im Stunden-Excel.
 - **Verzinken:** Bei Aufträgen mit Verzinken lässt sich beim Auftrag die Offertennummer der Verzinkerei eingeben.
   Sie ist über die Suche auffindbar und steht im Stunden-Excel.
-- Stationen: Lasern, Scheren, Kanten, Walzen, Entgraten, Sägen, Schweissen, Bohren/Senken, Gewindeschneiden,
-  Verzinken, Lackieren/Pulvern, Montage. Für die Reihenfolge ab 10 die zweistellige Zahl eintippen.
-- Was beim Scannen passiert, stellt der Admin pro Benutzer unter «Benutzer» ein. Die Auswahl «Beim Scannen» sieht nur der Admin.
+- Stationen: Lasern, Kanten, Schweissen, Entgraten, Zusammenbauen, Grundieren, Verzinken, Bohren/Senken,
+  Gewindeschneiden, Scheren, Trowalisieren, Walzen, Sägen. Für die Reihenfolge ab 10 die zweistellige Zahl eintippen.
+- **Entgraten:** Ist Entgraten angekreuzt, muss «Mit der Weber (Maschine)» oder «Von Hand» gewählt werden.
+  Das steht danach bei der Station, z. B. «Entgraten (Weber)».
+- **Lasertermin:** Beim Erfassen angeben. Er steht in der Liste, bis Lasern fertig ist, und wird rot, wenn er vorbei ist.
+- Was beim Scannen passiert, stellt der Admin pro Benutzer unter «Benutzer» ein (auch für sich selbst).
+- Die Buchhaltung sieht beim Start die fertigen Aufträge, gruppiert nach Lagerort.
 - Nach der letzten Station öffnet sich die Lager-Seite. Ohne Angabe bleibt der Auftrag bei den laufenden («Lagerort fehlt»).
 - Zeiterfassung pro Auftrag als Excel: beim Auftrag oder unter «Zeiten» (Admin und Buchhaltung).
 

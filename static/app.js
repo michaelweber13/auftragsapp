@@ -1,12 +1,16 @@
 const BASE = location.origin + "/";
 // Array order is the standard route.
-const STATIONS = [["lasern","Lasern"],["scheren","Scheren"],["kanten","Kanten"],["walzen","Walzen"],["entgraten","Entgraten"],["saegen","Sägen"],["schweissen","Schweissen"],["bohren","Bohren/Senken"],["gewinde","Gewindeschneiden"],["verzinken","Verzinken"],["lackieren","Lackieren/Pulvern"],["montage","Montage"]];
+const STATIONS = [["lasern","Lasern"],["kanten","Kanten"],["schweissen","Schweissen"],["entgraten","Entgraten"],["zusammenbauen","Zusammenbauen"],["grundieren","Grundieren"],["verzinken","Verzinken"],["bohren","Bohren/Senken"],["gewinde","Gewindeschneiden"],["scheren","Scheren"],["trowalisieren","Trowalisieren"],["walzen","Walzen"],["saegen","Sägen"]];
+// Station name as shown for one order, e.g. "Entgraten (Weber)".
+const stationLabel = (o,k) => NAME[k] + (k === "entgraten" && o.entgraten_art ? ` (${o.entgraten_art})` : "");
 const NAME = Object.fromEntries(STATIONS);
 const $ = id => document.getElementById(id);
 const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null && k !== false)); return e; };
 const store = { get(k){ try { return localStorage.getItem(k) || ""; } catch { return ""; } }, set(k,v){ try { localStorage.setItem(k,v); } catch {} } };
 
 let db = null, downloads = null, orders = [], state = "load", view = "list", currentId = null, confirmDel = false, draft = null, query = "", scope = "offen";
+// Accounting starts with the finished orders (set by server-client.js after signing in).
+window.setScope = s => { scope = s; };
 const lastScan = {};
 
 $("station").append(el("option",{value:"",textContent:"Alle Stationen"}), ...STATIONS.map(([k,n]) => el("option",{value:k,textContent:n})));
@@ -37,7 +41,9 @@ const details = o => [o.offerte && "Offerte " + o.offerte, o.beschrieb, o.menge 
 // An order is only finished once all stations are done and its storage is recorded.
 const isFinished = o => isDone(o) && !!o.lager?.length;
 const storageText = r => `${r.anzahl} × ${r.verpackung}, ${r.ort}` + (r.laenge ? `, ${[r.laenge,r.breite,r.hoehe].filter(Boolean).join(" × ")} m` : "");
-const dateLine = o => el("span",{className: o.termin && o.termin < today() && !isDone(o) ? "late" : "muted", textContent: o.termin ? "Termin " + fmtDate(o.termin) : "ohne Termin"});
+const dateLine = o => el("span",{className:"dates"},
+  o.lasertermin && route(o).includes("lasern") && stepState(o,"lasern") < 2 && el("span",{className: o.lasertermin < today() ? "late" : "muted", textContent:"Lasern " + fmtDate(o.lasertermin)}),
+  el("span",{className: o.termin && o.termin < today() && !isDone(o) ? "late" : "muted", textContent: o.termin ? "Termin " + fmtDate(o.termin) : "ohne Termin"}));
 
 function go(v, id){ view = v; currentId = id || null; confirmDel = false; draft = null; try { history.replaceState(null,"", id ? "#"+id : location.pathname); } catch {} render(); window.scrollTo(0,0); }
 
@@ -123,8 +129,15 @@ function drawResults(){
     el("span",{textContent:details(o)}),
     o.notizen?.length && el("span",{className:"note",textContent:`Notiz: ${o.notizen.at(-1).text}` + (o.notizen.length > 1 ? ` (+${o.notizen.length - 1})` : "")}),
     status(o),
-    el("span",{className:"chips"}, ...route(o).map(k => el("span",{className:"chip s"+stepState(o,k),textContent:NAME[k] + ["",o.st?.[k]?.pause ? ": Pause" : ": läuft"," ✓"][stepState(o,k)]}))));
-  box.append(...found.map(card));
+    el("span",{className:"chips"}, ...route(o).map(k => el("span",{className:"chip s"+stepState(o,k),textContent:stationLabel(o,k) + ["",o.st?.[k]?.pause ? ": Pause" : ": läuft"," ✓"][stepState(o,k)]}))));
+  // Finished orders are grouped by storage place, so it is clear where they are.
+  if (scope !== "fertig") return box.append(...found.map(card));
+  const PLACES = ["Halle 1","Halle 2","Kleinteile H1","Kleinteile H2","Draussen"];
+  const place = o => o.lager?.[0]?.ort || "";
+  for (const p of [...PLACES, ""]) {
+    const here = found.filter(o => (PLACES.includes(place(o)) ? place(o) : "") === p);
+    if (here.length) box.append(el("h3",{className:"group",textContent:`${p || "Ohne Lagerort"} (${here.length})`}), ...here.map(card));
+  }
 }
 
 // "list" is the route itself: its order gives the numbers.
@@ -170,22 +183,28 @@ function renderForm(v, old){
   const form = el("form",{id:"newform",className:"panel"},
     el("h2",{textContent: old ? `Auftrag ${old.nr} bearbeiten` : "Neuer Auftrag"}),
     !old && el("span",{className:"muted",textContent:"Die Auftragsnummer wird beim Speichern automatisch vergeben."}),
-    el("div",{className:"grid"}, field("offerte","Offertennummer","text"), customerField(old), field("beschrieb","Beschrieb","text"), field("menge","Stückzahl","number"), field("termin","Liefertermin","date")),
+    el("div",{className:"grid"}, field("offerte","Offertennummer","text"), customerField(old), field("beschrieb","Beschrieb","text"), field("menge","Stückzahl","number"), field("lasertermin","Lasertermin","date"), field("termin","Liefertermin","date")),
     el("div",{className:"grid"},
       el("label",{}, "Lieferadresse", el("textarea",{name:"adresse",id:"f-adresse",rows:3,maxLength:300,value:old?.adresse || "",placeholder:"Strasse, PLZ Ort"})),
-      field("telefon","Telefon / Kontakt","text")),
+      contactField(old)),
     el("label",{className:"check"}, el("input",{type:"checkbox",name:"express",id:"f-express",checked:!!old?.express}), "Express"),
     old && el("b",{textContent:"Stationen"}),
+    el("label",{id:"entgraten-art",hidden:!picked.includes("entgraten")}, "Entgraten",
+      el("select",{name:"entgraten_art",id:"f-entgraten_art"}, ...[["","Bitte wählen"],["Weber","Mit der Weber (Maschine)"],["Von Hand","Von Hand"]].map(([value,textContent]) => el("option",{value,textContent,selected:(old?.entgraten_art || "") === value})))),
     !old && el("label",{}, "Notiz (freiwillig)", el("textarea",{name:"notiz",id:"f-notiz",rows:2,maxLength:1000,placeholder:"Bleibt beim Auftrag sichtbar, bis er fertig ist"})),
     routeEditor(picked),
     el("div",{className:"row"}, el("button",{className:"primary",textContent: old ? "Änderungen speichern" : "Auftrag speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => old ? go("order",old.id) : go("list")})));
+  // The Weber/by hand choice only appears when Entgraten is part of the route.
+  form.addEventListener("change", () => { $("entgraten-art").hidden = !picked.includes("entgraten"); });
   form.onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(form), r = [...picked];
     if (!db) return say("Speichern ist hier nicht möglich.");
     if (!r.length) return say("Wähle mindestens eine Station.");
+    if (r.includes("entgraten") && !f.get("entgraten_art")) return say("Beim Entgraten bitte «Weber» oder «Von Hand» wählen.");
     const get = k => String(f.get(k) || "").trim();
-    const fields = {offerte:get("offerte"),express:f.has("express"),kunde:get("kunde"),beschrieb:get("beschrieb"),menge:get("menge"),termin:get("termin"),adresse:get("adresse"),telefon:get("telefon")};
+    const fields = {offerte:get("offerte"),express:f.has("express"),kunde:get("kunde"),beschrieb:get("beschrieb"),menge:get("menge"),termin:get("termin"),lasertermin:get("lasertermin"),adresse:get("adresse"),telefon:get("telefon"),
+      entgraten_art: r.includes("entgraten") ? get("entgraten_art") : ""};
     const id = old ? old.id : "a-" + Math.random().toString(36).slice(2,10).padEnd(8,"0");
     const ref = db.collection("auftraege").doc(id);
     const btn = e.submitter; btn.disabled = true;
@@ -224,10 +243,24 @@ function customerField(old){
     const c = (window.customers || []).find(x => x.name.toLowerCase() === input.value.trim().toLowerCase());
     if (!c || c === filled) return;
     filled = c;
-    for (const k of ["adresse","telefon"]) if (c[k] && (!$("f-"+k).value.trim() || $("f-"+k).dataset.auto)) { $("f-"+k).value = c[k]; $("f-"+k).dataset.auto = "1"; }
+    const people = (c.kontakte || []).map(contactText);
+    $("kontakte").replaceChildren(...people.map(t => el("option",{value:t})));
+    const fill = (id, value) => { if (value && (!$(id).value.trim() || $(id).dataset.auto)) { $(id).value = value; $(id).dataset.auto = "1"; } };
+    fill("f-adresse", c.adresse);
+    fill("f-telefon", people.length === 1 ? people[0] : "");
     if (input.value !== c.name && document.activeElement !== input) input.value = c.name;
   };
   return el("label",{}, "Kunde", input, list);
+}
+
+const contactText = c => ["name","funktion","telefon","email"].map(k => c[k]).filter(Boolean).join(" · ");
+
+// Contact person: suggestions are the contacts of the chosen customer.
+function contactField(old){
+  const c = (window.customers || []).find(x => x.name.toLowerCase() === (old?.kunde || "").toLowerCase());
+  const input = el("input",{name:"telefon",id:"f-telefon",value:old?.telefon || "",autocomplete:"off",placeholder:"Name, Telefon, E-Mail"});
+  input.setAttribute("list","kontakte");
+  return el("label",{}, "Kontaktperson", input, el("datalist",{id:"kontakte"}, ...(c?.kontakte || []).map(k => el("option",{value:contactText(k)}))));
 }
 
 const MATERIAL = ["scheren","saegen"];
@@ -250,7 +283,7 @@ function renderOrder(v){
     const s = o.st?.[k] || {}, n = stepState(o,k);
     const info = n === 2 ? `Fertig ${fmtTime(s.ende)}` : n === 1 ? (s.pause ? "Pausiert" : `Läuft seit ${fmtTime(s.start)}`) : "Offen";
     return el("div",{className:"step" + (k === mine ? " mine" : "")},
-      el("div",{}, el("span",{className:"chip s"+n,textContent:NAME[k]}), el("div",{className:"muted",textContent:info + (n && s.wer ? " · " + s.wer : "")})),
+      el("div",{}, el("span",{className:"chip s"+n,textContent:stationLabel(o,k)}), el("div",{className:"muted",textContent:info + (n && s.wer ? " · " + s.wer : "")})),
       mayBook(k) && n === 1 && !s.pause && el("button",{textContent:"Pause",onclick:() => book(o,k,{start:s.start,ende:null,pause:true},NAME[k]+" pausiert")}),
       mayBook(k) && n === 1 && s.pause && el("button",{className:"run",textContent:"Weiter",onclick:() => book(o,k,{start:s.start,ende:null},NAME[k]+" läuft wieder")}),
       mayBook(k) && n === 0 && el("button",{className:"run",textContent:"Start",onclick:() => book(o,k,{start:Date.now(),ende:null},NAME[k]+" gestartet")}),
@@ -262,7 +295,9 @@ function renderOrder(v){
     el("h2",{textContent:`${o.nr} · ${o.kunde}`}),
     el("div",{textContent:details(o)}), dateLine(o),
     o.adresse && el("div",{className:"address",textContent:"Lieferadresse: " + o.adresse}),
-    o.telefon && el("div",{textContent:"Telefon / Kontakt: " + o.telefon}),
+    o.telefon && el("div",{textContent:"Kontakt: " + o.telefon}),
+    o.lasertermin && el("div",{textContent:"Lasertermin: " + fmtDate(o.lasertermin)}),
+    route(o).includes("entgraten") && el("div",{textContent:"Entgraten: " + (o.entgraten_art || "noch nicht festgelegt")}),
     ...route(o).filter(k => MATERIAL.includes(k) && (o.material?.[k] || stepState(o,k) === 2)).map(k => el("div",{className:"row"},
       el("span",{className:"grow",textContent:`Material ${NAME[k]}: ${materialText(o.material?.[k]) || "noch nicht erfasst"}`}),
       mayBook(k) && window.askMaterial && el("button",{type:"button",textContent:"Material ändern",onclick:() => window.askMaterial(o,k)}))),

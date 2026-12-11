@@ -26,14 +26,18 @@ BACKUPS = DATA / "backups"
 KEEP_DAYS = 30
 SESSION_HOURS = 12
 ITERATIONS = 600_000
-STATIONS = ["lasern", "scheren", "kanten", "walzen", "entgraten", "saegen", "schweissen", "bohren", "gewinde", "verzinken", "lackieren", "montage"]
+STATIONS = ["lasern", "kanten", "schweissen", "entgraten", "zusammenbauen", "grundieren", "verzinken", "bohren", "gewinde",
+            "scheren", "trowalisieren", "walzen", "saegen"]
 ROLES = ["admin", "buero", "werkstatt", "buchhaltung"]
-STATION_NAMES = dict(zip(STATIONS, ["Lasern", "Scheren", "Kanten", "Walzen", "Entgraten", "Sägen", "Schweissen", "Bohren/Senken", "Gewindeschneiden", "Verzinken", "Lackieren/Pulvern", "Montage"]))
+STATION_NAMES = dict(zip(STATIONS, ["Lasern", "Kanten", "Schweissen", "Entgraten", "Zusammenbauen", "Grundieren", "Verzinken", "Bohren/Senken",
+                                     "Gewindeschneiden", "Scheren", "Trowalisieren", "Walzen", "Sägen"]))
+DEBURRING = ["Weber", "Von Hand"]     # how "entgraten" is done, chosen per order
 SCANMODES = ["", "1", "2"]
 STORE_PLACES = ["Halle 1", "Halle 2", "Kleinteile H1", "Kleinteile H2", "Draussen"]
 PACKAGING = ["Paletten", "Palette klein", "Verschlag", "Schachtel", "Lose", "Auf Holz"]
 NEEDS_SIZE = ["Verschlag", "Auf Holz"]
-TEXT_FIELDS = ["offerte", "kunde", "beschrieb", "menge", "termin", "adresse", "telefon"]
+TEXT_FIELDS = ["offerte", "kunde", "beschrieb", "menge", "termin", "lasertermin", "adresse", "telefon"]   # "telefon" holds the contact person
+CONTACT_FIELDS = ["name", "funktion", "telefon", "email"]
 MATERIAL_STATIONS = ["scheren", "saegen"]   # material is recorded when these are finished
 FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -46,7 +50,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-10.5"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-11.1"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
@@ -115,6 +119,11 @@ def migrate(con):
         # Several fixed stations per user; so far there was only one.
         con.execute("ALTER TABLE users ADD COLUMN stations TEXT NOT NULL DEFAULT ''")
         con.execute("UPDATE users SET stations=station WHERE locked=1")
+    if "kontakte" not in [r["name"] for r in con.execute("PRAGMA table_info(customers)")]:
+        # Several contact persons per customer; the single phone field becomes the first contact.
+        con.execute("ALTER TABLE customers ADD COLUMN kontakte TEXT NOT NULL DEFAULT '[]'")
+        for r in con.execute("SELECT id, telefon FROM customers WHERE telefon!=''").fetchall():
+            con.execute("UPDATE customers SET kontakte=? WHERE id=?", (json.dumps([{"telefon": r["telefon"]}], ensure_ascii=False), r["id"]))
     if not con.execute("SELECT 1 FROM customers").fetchone():
         # Customers so far only existed as names in the orders.
         for r in con.execute("SELECT data FROM orders WHERE deleted=0").fetchall():
@@ -302,28 +311,67 @@ def clean_fields(body):
             out[k] = body[k].strip()
     if "express" in body:
         out["express"] = bool(body["express"])
-    if out.get("termin") and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", out["termin"]):
-        raise Fail(400, "Ungültiger Termin.")
+    for k in ("termin", "lasertermin"):
+        if out.get(k) and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", out[k]):
+            raise Fail(400, "Ungültiger Termin.")
+    if "entgraten_art" in body:
+        if body["entgraten_art"] not in DEBURRING + [""]:
+            raise Fail(400, "Entgraten: Weber oder von Hand wählen.")
+        out["entgraten_art"] = body["entgraten_art"]
     if "kunde" in out and not out["kunde"]:
         raise Fail(400, "Der Kunde ist Pflicht.")
     return out
 
 
-def save_customer(con, login, name, adresse=None, telefon=None):
-    """Creates the customer or updates its address. Changes go into the log."""
+def contact_text(c):
+    return " · ".join(c[k] for k in CONTACT_FIELDS if c.get(k))
+
+
+def clean_contacts(items):
+    if not isinstance(items, list) or len(items) > 30:
+        raise Fail(400, "Ungültige Kontakte.")
+    out = []
+    for c in items:
+        if not isinstance(c, dict) or any(not isinstance(c.get(k, ""), str) or len(c.get(k, "")) > 100 for k in CONTACT_FIELDS):
+            raise Fail(400, "Ein Kontaktfeld ist ungültig oder zu lang.")
+        c = {k: c.get(k, "").strip() for k in CONTACT_FIELDS if c.get(k, "").strip()}
+        if c:
+            out.append(c)
+    return out
+
+
+def customer_dict(row):
+    return {"id": row["id"], "name": row["name"], "adresse": row["adresse"], "kontakte": json.loads(row["kontakte"] or "[]")}
+
+
+def save_customer(con, login, name, adresse=None, kontakt=None, kontakte=None):
+    """Creates the customer or updates it. kontakt: the contact typed in an order, remembered if new.
+    kontakte: the whole list, from the customer window. Changes go into the log."""
     name = name.strip()
     if not name:
         return
     row = con.execute("SELECT * FROM customers WHERE name=?", (name,)).fetchone()
+    kontakt = (kontakt or "").strip()
     if not row:
-        con.execute("INSERT INTO customers(name,adresse,telefon) VALUES(?,?,?)", (name, (adresse or "").strip(), (telefon or "").strip()))
-        log(con, login, "Kunde erfasst", name, {"adresse": adresse or "", "telefon": telefon or ""})
+        people = kontakte if kontakte is not None else ([{"name": kontakt}] if kontakt else [])
+        con.execute("INSERT INTO customers(name,adresse,kontakte) VALUES(?,?,?)", (name, (adresse or "").strip(), json.dumps(people, ensure_ascii=False)))
+        log(con, login, "Kunde erfasst", name, {"adresse": adresse or "", "kontakte": [contact_text(c) for c in people]})
         return
-    new = {k: v.strip() for k, v in (("adresse", adresse), ("telefon", telefon)) if isinstance(v, str) and v.strip() != row[k]}
+    old = customer_dict(row)
+    people = old["kontakte"]
+    if kontakte is not None:
+        people = kontakte
+    elif kontakt and kontakt not in [contact_text(c) for c in people]:
+        people = people + [{"name": kontakt}]
+    new = {}
+    if isinstance(adresse, str) and adresse.strip() != row["adresse"]:
+        new["adresse"] = adresse.strip()
+    if people != old["kontakte"]:
+        new["kontakte"] = json.dumps(people, ensure_ascii=False)
     if new:
         con.execute("UPDATE customers SET " + ", ".join(f"{k}=?" for k in new) + " WHERE id=?", (*new.values(), row["id"]))
-        log(con, login, "Kunde geändert", row["name"], {k: [row[k], v] for k, v in new.items()})
-
+        log(con, login, "Kunde geändert", row["name"], {"adresse": [row["adresse"], new.get("adresse", row["adresse"])],
+                                                        "kontakte": [[contact_text(c) for c in old["kontakte"]], [contact_text(c) for c in people]]})
 
 def add_note(data, user, text):
     """Notes are only added, never changed, so the history of an order stays readable."""
@@ -453,7 +501,8 @@ def order_workbook(con, oid, data):
     date = "".join(reversed(re.split("(-)", data.get("termin", "")))).replace("-", ".")
     rows = [[(f"Zeiterfassung Auftrag {data['nr']}", 1)], []]
     for label, value in [("Kunde", data["kunde"]), ("Offertennummer", data.get("offerte")), ("Beschrieb", data.get("beschrieb")),
-                         ("Stückzahl", data.get("menge")), ("Liefertermin", date)]:
+                         ("Stückzahl", data.get("menge")), ("Lasertermin", ".".join(reversed(data.get("lasertermin", "").split("-")))),
+                         ("Liefertermin", date), ("Entgraten", data.get("entgraten_art") if "entgraten" in data["route"] else "")]:
         rows.append([(label, 5), (value or "", 3)])
     for k, value in (data.get("material") or {}).items():
         rows.append([(f"Material {STATION_NAMES.get(k, k)}", 5), (material_text(value), 3)])
@@ -868,14 +917,23 @@ class Handler(BaseHTTPRequestHandler):
         if not path.startswith("/api/users"):
             need_office()
         if path == "/api/customers" and method == "GET":
-            return 200, [dict(r) for r in con.execute("SELECT * FROM customers ORDER BY name COLLATE NOCASE")]
+            return 200, [customer_dict(r) for r in con.execute("SELECT * FROM customers ORDER BY name COLLATE NOCASE")]
+        if path == "/api/customers" and method == "POST":
+            name = str(body.get("name", "")).strip()
+            if not 1 <= len(name) <= 300:
+                raise Fail(400, "Bitte den Namen des Kunden angeben.")
+            if con.execute("SELECT 1 FROM customers WHERE name=?", (name,)).fetchone():
+                raise Fail(400, "Diesen Kunden gibt es schon.")
+            fields = clean_fields({"adresse": body.get("adresse", "")})
+            save_customer(con, login, name, fields["adresse"], kontakte=clean_contacts(body.get("kontakte", [])))
+            return 200, {"ok": True}
         m = re.fullmatch(r"/api/customers/(\d+)", path)
         if m and method == "PATCH":
             row = con.execute("SELECT name FROM customers WHERE id=?", (int(m.group(1)),)).fetchone()
             if not row:
                 raise Fail(404, "Kunde nicht gefunden.")
-            fields = clean_fields({k: body[k] for k in ("adresse", "telefon") if k in body})
-            save_customer(con, login, row["name"], fields.get("adresse"), fields.get("telefon"))
+            fields = clean_fields({k: body[k] for k in ("adresse",) if k in body})
+            save_customer(con, login, row["name"], fields.get("adresse"), kontakte=clean_contacts(body["kontakte"]) if "kontakte" in body else None)
             return 200, {"ok": True}
         if path == "/api/log" and method == "GET":
             rows = con.execute("SELECT ts,login,action,target,detail FROM log ORDER BY id DESC LIMIT 300")

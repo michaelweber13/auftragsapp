@@ -17,7 +17,7 @@ Ich bin kein Programmierer: Änderungen kurz und verständlich erklären.
 - `ANLEITUNG.md` – Anleitung für Benutzer. Bei Änderungen am Verhalten mit nachführen.
 - `Caddyfile` – Beispiel für HTTPS mit Caddy.
 
-Datenbank-Tabellen: `users` (`station` = Standard, `stations` = feste Stationen bei `locked`), `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung), `customers` (Name, Adresse, Telefon; wird beim Speichern eines Auftrags nachgeführt).
+Datenbank-Tabellen: `users` (`station` = Standard, `stations` = feste Stationen bei `locked`), `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung), `customers` (Name, Adresse, `kontakte` als JSON-Liste; wird beim Speichern eines Auftrags nachgeführt; im Auftrag steht die Kontaktperson in `telefon`).
 Material von Scheren/Sägen steht im Auftrag unter `material`.
 Neue Spalten nur über `migrate()` in `server.py`, damit bestehende Datenbanken weiter funktionieren.
 
@@ -32,13 +32,14 @@ Zum Testen eigener Änderungen: `AUFTRAG_DATEN` auf einen temporären Ordner set
 Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder `--proxy`) – so lassen.
 
 ## Fachliche Regeln
-- Stationen in Standardreihenfolge: Lasern, Scheren, Kanten, Walzen, Entgraten, Sägen, Schweissen, Bohren/Senken, Gewindeschneiden, Verzinken, Lackieren/Pulvern, Montage
+- Stationen in Standardreihenfolge (so von Michael gewünscht): Lasern, Kanten, Schweissen, Entgraten, Zusammenbauen, Grundieren, Verzinken, Bohren/Senken, Gewindeschneiden, Scheren, Trowalisieren, Walzen, Sägen
+- Entgraten: pro Auftrag «Weber» oder «Von Hand» (`entgraten_art`); Lasertermin pro Auftrag (`lasertermin`)
 - Verzinken: Offertennummer der Verzinkerei (`verzinkerei_offerte` im Auftrag)
 - Notizen pro Auftrag (`notizen`, nur anhängen), jede Rolle kann eine Notiz hinzufügen
 - Rollen: Admin, Büro, Werkstatt, Buchhaltung (Rechte-Tabelle in `ANLEITUNG.md`, Abschnitt 4)
 - Auftragsnummer fortlaufend automatisch (höchste + 1), nicht änderbar
 - Zeiterfassung: Start, Pause, Weiter, Fertig; Zeit zählt für die Person, die gestartet/fortgesetzt hat
-- Scan-Verhalten pro Benutzer, stellt nur der Admin um
+- Scan-Verhalten pro Benutzer, stellt nur der Admin unter «Benutzer» um (auf der Hauptseite für niemanden sichtbar)
 - Excel pro Auftrag: alle Stationen, auf Minuten gerundet
 - Nach der letzten Station: Lagerort (Halle 1, Halle 2, Kleinteile H1, Kleinteile H2, Draussen),
   Verpackung (Paletten, Palette klein, Verschlag, Schachtel, Lose, Auf Holz), Anzahl;
