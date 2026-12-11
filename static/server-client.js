@@ -1,5 +1,5 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-11.1";   // same value as in server.py
+const VERSION = "2026-12-11.2";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -191,8 +191,8 @@ const VERSION = "2026-12-11.1";   // same value as in server.py
   }
   window.askNote = o => ask(`Notiz zu Auftrag ${o.nr}`, "Notiz (bleibt beim Auftrag, wird nicht gelöscht)", "", true, 1000,
     async text => { await write("POST",`/api/orders/${o.id}/notiz`,{text}); say("Notiz gespeichert"); });
-  window.askGalv = o => ask(`Auftrag ${o.nr}: Verzinken`, "Offertennummer der Verzinkerei", o.verzinkerei_offerte, false, 100,
-    async offerte => { await write("POST",`/api/orders/${o.id}/verzinkerei`,{offerte}); say("Offertennummer gespeichert"); });
+  window.askGalv = o => ask(`Auftrag ${o.nr}: Verzinken`, "Angebotsnummer der Verzinkerei", o.verzinkerei_offerte, false, 100,
+    async offerte => { await write("POST",`/api/orders/${o.id}/verzinkerei`,{offerte}); say("Angebotsnummer gespeichert"); });
 
   // ---- customers ----
   window.customers = [];
@@ -324,7 +324,7 @@ const VERSION = "2026-12-11.1";   // same value as in server.py
       const o = list[0];
       return el("div",{className:"stack"},
         o.offerte && el("div",{textContent:"Offerte: " + o.offerte}),
-        o.verzinkerei && el("div",{textContent:"Offerte Verzinkerei: " + o.verzinkerei}),
+        o.verzinkerei && el("div",{textContent:"Angebot Verzinkerei: " + o.verzinkerei}),
         ...Object.entries(o.material || {}).map(([k,m]) => el("div",{textContent:`Material ${NAME[k] || k}: ${materialText(m)}`})),
         table(["Station","Mitarbeiter","Stunden"], stations.map(name => { const mine = list.filter(r => r.station === name);
           return el("tr",{}, cell(name), cell([...new Set(mine.map(r => r.name))].join(", ")), cell(hours(sum(mine)), "num")); })),

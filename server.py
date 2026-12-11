@@ -31,7 +31,7 @@ STATIONS = ["lasern", "kanten", "schweissen", "entgraten", "zusammenbauen", "gru
 ROLES = ["admin", "buero", "werkstatt", "buchhaltung"]
 STATION_NAMES = dict(zip(STATIONS, ["Lasern", "Kanten", "Schweissen", "Entgraten", "Zusammenbauen", "Grundieren", "Verzinken", "Bohren/Senken",
                                      "Gewindeschneiden", "Scheren", "Trowalisieren", "Walzen", "Sägen"]))
-DEBURRING = ["Weber", "Von Hand"]     # how "entgraten" is done, chosen per order
+STATION_OPTIONS = {"entgraten": ("entgraten_art", ["Weber", "Von Hand"]), "walzen": ("walzen_art", ["Gross", "Klein"])}   # chosen per order
 SCANMODES = ["", "1", "2"]
 STORE_PLACES = ["Halle 1", "Halle 2", "Kleinteile H1", "Kleinteile H2", "Draussen"]
 PACKAGING = ["Paletten", "Palette klein", "Verschlag", "Schachtel", "Lose", "Auf Holz"]
@@ -50,7 +50,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-11.1"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-11.2"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
@@ -314,10 +314,15 @@ def clean_fields(body):
     for k in ("termin", "lasertermin"):
         if out.get(k) and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", out[k]):
             raise Fail(400, "Ungültiger Termin.")
-    if "entgraten_art" in body:
-        if body["entgraten_art"] not in DEBURRING + [""]:
-            raise Fail(400, "Entgraten: Weber oder von Hand wählen.")
-        out["entgraten_art"] = body["entgraten_art"]
+    for station, (key, choices) in STATION_OPTIONS.items():
+        if key in body:
+            if body[key] not in choices + [""]:
+                raise Fail(400, f"{STATION_NAMES[station]}: {' oder '.join(choices)} wählen.")
+            out[key] = body[key]
+    if "verzinkerei_offerte" in body:
+        if not isinstance(body["verzinkerei_offerte"], str) or len(body["verzinkerei_offerte"].strip()) > 100:
+            raise Fail(400, "Angebotsnummer Verzinkerei: höchstens 100 Zeichen.")
+        out["verzinkerei_offerte"] = body["verzinkerei_offerte"].strip()
     if "kunde" in out and not out["kunde"]:
         raise Fail(400, "Der Kunde ist Pflicht.")
     return out
@@ -502,12 +507,12 @@ def order_workbook(con, oid, data):
     rows = [[(f"Zeiterfassung Auftrag {data['nr']}", 1)], []]
     for label, value in [("Kunde", data["kunde"]), ("Offertennummer", data.get("offerte")), ("Beschrieb", data.get("beschrieb")),
                          ("Stückzahl", data.get("menge")), ("Lasertermin", ".".join(reversed(data.get("lasertermin", "").split("-")))),
-                         ("Liefertermin", date), ("Entgraten", data.get("entgraten_art") if "entgraten" in data["route"] else "")]:
+                         ("Liefertermin", date)] + [(STATION_NAMES[k], data.get(key, "")) for k, (key, _) in STATION_OPTIONS.items() if k in data["route"]]:
         rows.append([(label, 5), (value or "", 3)])
     for k, value in (data.get("material") or {}).items():
         rows.append([(f"Material {STATION_NAMES.get(k, k)}", 5), (material_text(value), 3)])
     if data.get("verzinkerei_offerte"):
-        rows.append([("Offerte Verzinkerei", 5), (data["verzinkerei_offerte"], 3)])
+        rows.append([("Angebot Verzinkerei", 5), (data["verzinkerei_offerte"], 3)])
     rows += [[], [(h, 2) for h in ("Station", "Mitarbeiter", "Minuten", "Zeit (h:mm)", "Status")]]
     first = len(rows) + 1
     stations = data["route"] + [k for k in STATIONS if k not in data["route"] and any(e["station"] == k and not e["void"] for e in entries)]
@@ -830,7 +835,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise Fail(400, "Offertennummer: höchstens 100 Zeichen.")
                 before, data["verzinkerei_offerte"] = data.get("verzinkerei_offerte", ""), number.strip()
                 save_order(con, oid, data)
-                log(con, login, "Offerte Verzinkerei erfasst", data["nr"], {"vorher": before, "nachher": data["verzinkerei_offerte"]})
+                log(con, login, "Angebotsnummer Verzinkerei erfasst", data["nr"], {"vorher": before, "nachher": data["verzinkerei_offerte"]})
                 return 200, {"ok": True}
             if sub == "/notiz" and method == "POST":
                 data = get_order(con, oid)

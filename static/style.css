@@ -87,3 +87,5 @@ dialog .kinds label.check{font-size:18px;font-weight:600}
 h3.group{font-family:var(--head);font-size:21px;margin:8px 0 0;border-bottom:2px solid var(--line);padding-bottom:2px}
 .contact{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:6px;width:100%}
 @media (max-width:640px){.contact{grid-template-columns:1fr 1fr auto}}
+.choice{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;border:1px solid var(--line);border-radius:4px;padding:6px 12px}
+.choice>b{min-width:110px}

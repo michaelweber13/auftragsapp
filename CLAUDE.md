@@ -33,8 +33,8 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 
 ## Fachliche Regeln
 - Stationen in Standardreihenfolge (so von Michael gewünscht): Lasern, Kanten, Schweissen, Entgraten, Zusammenbauen, Grundieren, Verzinken, Bohren/Senken, Gewindeschneiden, Scheren, Trowalisieren, Walzen, Sägen
-- Entgraten: pro Auftrag «Weber» oder «Von Hand» (`entgraten_art`); Lasertermin pro Auftrag (`lasertermin`)
-- Verzinken: Offertennummer der Verzinkerei (`verzinkerei_offerte` im Auftrag)
+- Pro Auftrag: Entgraten «Weber»/«Von Hand» (`entgraten_art`), Walzen «Gross»/«Klein» (`walzen_art`), Lasertermin (`lasertermin`)
+- Verzinken: Angebotsnummer der Verzinkerei (`verzinkerei_offerte` im Auftrag), schon beim Erfassen
 - Notizen pro Auftrag (`notizen`, nur anhängen), jede Rolle kann eine Notiz hinzufügen
 - Rollen: Admin, Büro, Werkstatt, Buchhaltung (Rechte-Tabelle in `ANLEITUNG.md`, Abschnitt 4)
 - Auftragsnummer fortlaufend automatisch (höchste + 1), nicht änderbar

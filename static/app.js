@@ -2,7 +2,8 @@ const BASE = location.origin + "/";
 // Array order is the standard route.
 const STATIONS = [["lasern","Lasern"],["kanten","Kanten"],["schweissen","Schweissen"],["entgraten","Entgraten"],["zusammenbauen","Zusammenbauen"],["grundieren","Grundieren"],["verzinken","Verzinken"],["bohren","Bohren/Senken"],["gewinde","Gewindeschneiden"],["scheren","Scheren"],["trowalisieren","Trowalisieren"],["walzen","Walzen"],["saegen","Sägen"]];
 // Station name as shown for one order, e.g. "Entgraten (Weber)".
-const stationLabel = (o,k) => NAME[k] + (k === "entgraten" && o.entgraten_art ? ` (${o.entgraten_art})` : "");
+const OPTIONS = {entgraten:["entgraten_art",["Weber","Von Hand"]], walzen:["walzen_art",["Gross","Klein"]]};
+const stationLabel = (o,k) => NAME[k] + (OPTIONS[k] && o[OPTIONS[k][0]] ? ` (${o[OPTIONS[k][0]]})` : "");
 const NAME = Object.fromEntries(STATIONS);
 const $ = id => document.getElementById(id);
 const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null && k !== false)); return e; };
@@ -189,22 +190,28 @@ function renderForm(v, old){
       contactField(old)),
     el("label",{className:"check"}, el("input",{type:"checkbox",name:"express",id:"f-express",checked:!!old?.express}), "Express"),
     old && el("b",{textContent:"Stationen"}),
-    el("label",{id:"entgraten-art",hidden:!picked.includes("entgraten")}, "Entgraten",
-      el("select",{name:"entgraten_art",id:"f-entgraten_art"}, ...[["","Bitte wählen"],["Weber","Mit der Weber (Maschine)"],["Von Hand","Von Hand"]].map(([value,textContent]) => el("option",{value,textContent,selected:(old?.entgraten_art || "") === value})))),
-    !old && el("label",{}, "Notiz (freiwillig)", el("textarea",{name:"notiz",id:"f-notiz",rows:2,maxLength:1000,placeholder:"Bleibt beim Auftrag sichtbar, bis er fertig ist"})),
+    !old && el("label",{}, "Notiz", el("textarea",{name:"notiz",id:"f-notiz",rows:2,maxLength:1000,placeholder:"Bleibt beim Auftrag sichtbar, bis er fertig ist"})),
     routeEditor(picked),
+    // Details that only appear when their station is ticked.
+    ...Object.entries(OPTIONS).map(([k,[key,choices]]) => el("div",{className:"choice",id:"opt-"+k,hidden:!picked.includes(k)},
+      el("b",{textContent:NAME[k]}),
+      ...choices.map(c => el("label",{className:"check"}, el("input",{type:"radio",name:key,value:c,checked:old?.[key] === c}), c)))),
+    el("label",{id:"opt-verzinken",hidden:!picked.includes("verzinken")}, "Angebotsnummer Verzinkerei",
+      el("input",{name:"verzinkerei_offerte",id:"f-verzinkerei_offerte",maxLength:100,value:old?.verzinkerei_offerte || ""})),
     el("div",{className:"row"}, el("button",{className:"primary",textContent: old ? "Änderungen speichern" : "Auftrag speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => old ? go("order",old.id) : go("list")})));
   // The Weber/by hand choice only appears when Entgraten is part of the route.
-  form.addEventListener("change", () => { $("entgraten-art").hidden = !picked.includes("entgraten"); });
+  form.addEventListener("change", () => { for (const k of [...Object.keys(OPTIONS), "verzinken"]) $("opt-"+k).hidden = !picked.includes(k); });
   form.onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(form), r = [...picked];
     if (!db) return say("Speichern ist hier nicht möglich.");
     if (!r.length) return say("Wähle mindestens eine Station.");
-    if (r.includes("entgraten") && !f.get("entgraten_art")) return say("Beim Entgraten bitte «Weber» oder «Von Hand» wählen.");
+    for (const [k,[key,choices]] of Object.entries(OPTIONS))
+      if (r.includes(k) && !f.get(key)) return say(`Beim ${NAME[k]} bitte «${choices.join("» oder «")}» ankreuzen.`);
     const get = k => String(f.get(k) || "").trim();
     const fields = {offerte:get("offerte"),express:f.has("express"),kunde:get("kunde"),beschrieb:get("beschrieb"),menge:get("menge"),termin:get("termin"),lasertermin:get("lasertermin"),adresse:get("adresse"),telefon:get("telefon"),
-      entgraten_art: r.includes("entgraten") ? get("entgraten_art") : ""};
+      verzinkerei_offerte: r.includes("verzinken") ? get("verzinkerei_offerte") : old?.verzinkerei_offerte || "",
+      ...Object.fromEntries(Object.entries(OPTIONS).map(([k,[key]]) => [key, r.includes(k) ? get(key) : ""]))};
     const id = old ? old.id : "a-" + Math.random().toString(36).slice(2,10).padEnd(8,"0");
     const ref = db.collection("auftraege").doc(id);
     const btn = e.submitter; btn.disabled = true;
@@ -297,13 +304,13 @@ function renderOrder(v){
     o.adresse && el("div",{className:"address",textContent:"Lieferadresse: " + o.adresse}),
     o.telefon && el("div",{textContent:"Kontakt: " + o.telefon}),
     o.lasertermin && el("div",{textContent:"Lasertermin: " + fmtDate(o.lasertermin)}),
-    route(o).includes("entgraten") && el("div",{textContent:"Entgraten: " + (o.entgraten_art || "noch nicht festgelegt")}),
+    ...Object.entries(OPTIONS).filter(([k]) => route(o).includes(k)).map(([k,[key]]) => el("div",{textContent:`${NAME[k]}: ${o[key] || "noch nicht festgelegt"}`})),
     ...route(o).filter(k => MATERIAL.includes(k) && (o.material?.[k] || stepState(o,k) === 2)).map(k => el("div",{className:"row"},
       el("span",{className:"grow",textContent:`Material ${NAME[k]}: ${materialText(o.material?.[k]) || "noch nicht erfasst"}`}),
       mayBook(k) && window.askMaterial && el("button",{type:"button",textContent:"Material ändern",onclick:() => window.askMaterial(o,k)}))),
     route(o).includes("verzinken") && el("div",{className:"row"},
-      el("span",{className:"grow",textContent:"Offerte Verzinkerei: " + (o.verzinkerei_offerte || "noch nicht erfasst")}),
-      (mayBook("verzinken") || document.body.classList.contains("office-user")) && window.askGalv && el("button",{type:"button",textContent:o.verzinkerei_offerte ? "Offertennummer ändern" : "Offertennummer eingeben",onclick:() => window.askGalv(o)})),
+      el("span",{className:"grow",textContent:"Angebotsnummer Verzinkerei: " + (o.verzinkerei_offerte || "noch nicht erfasst")}),
+      (mayBook("verzinken") || document.body.classList.contains("office-user")) && window.askGalv && el("button",{type:"button",textContent:o.verzinkerei_offerte ? "Angebotsnummer ändern" : "Angebotsnummer eingeben",onclick:() => window.askGalv(o)})),
     ...(o.lager || []).map(r => el("div",{textContent:"Lagerung: " + storageText(r)})),
     isDone(o) && !o.lager?.length && el("div",{className:"late",textContent:"Lagerort fehlt noch."}),
     ...(window.orderButtons?.(o) || []),
