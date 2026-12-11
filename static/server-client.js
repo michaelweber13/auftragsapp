@@ -1,5 +1,5 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-11.4";   // same value as in server.py
+const VERSION = "2026-12-11.5";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -254,6 +254,8 @@ const VERSION = "2026-12-11.4";   // same value as in server.py
 
   // ---- transport planning: what goes to which customer when ----
   function showTransport(){
+    // Accounting sees the plan but does not change it.
+    const readOnly = me.role === "buchhaltung";
     const box = el("div"), onlyReady = el("input",{type:"checkbox"});
     const weekday = d => new Date(d + "T12:00").toLocaleDateString("de-CH",{weekday:"short",day:"2-digit",month:"2-digit",year:"numeric"});
     const soon = new Date(Date.now() + 14 * 864e5).toISOString().slice(0,10);
@@ -263,24 +265,34 @@ const VERSION = "2026-12-11.4";   // same value as in server.py
       const day = o => o.transport?.datum || o.termin || "";
       const days = [...new Set(list.map(day))].sort((a,b) => (a || "9999").localeCompare(b || "9999"));
       box.replaceChildren(...(list.length ? [] : [el("p",{textContent:"Nichts zu planen."})]), ...days.map(d => {
-        const here = list.filter(o => day(o) === d).sort((a,b) => a.kunde.localeCompare(b.kunde,"de"));
+        // Set order first (arrows), the rest by customer.
+        const here = list.filter(o => day(o) === d).sort((a,b) => (a.transport?.pos || 999) - (b.transport?.pos || 999) || a.kunde.localeCompare(b.kunde,"de"));
+        const move = async (i, step) => {
+          const ids = here.map(o => o.id); [ids[i], ids[i + step]] = [ids[i + step], ids[i]];
+          try { await write("POST","/api/transport-reihenfolge",{ids}); draw(); } catch {}
+        };
         return el("section",{className:"tour"},
           el("h3",{className:"group" + (d && d < today() ? " late" : ""),textContent:(d ? weekday(d) : "Ohne Datum") + (d && d < today() ? " (vorbei)" : "") + ` · ${here.length}`}),
-          ...here.map(o => {
+          ...here.map((o, i) => {
             const date = el("input",{type:"date",value:o.transport?.datum || "",ariaLabel:"Transportdatum"});
             const note = el("input",{value:o.transport?.bemerkung || "",maxLength:200,placeholder:"Fahrzeug, Uhrzeit, Bemerkung",ariaLabel:"Bemerkung"});
             const ready = isFinished(o);
             return el("div",{className:"entry stack"},
-              el("div",{className:"row"}, el("b",{className:"grow",textContent:`${o.kunde} · Auftrag ${o.nr}`}),
+              el("div",{className:"row"},
+                el("span",{className:"stop",textContent:String(i + 1)}),
+                el("b",{className:"grow",textContent:`${o.kunde} · Auftrag ${o.nr}`}),
+                !readOnly && here.length > 1 && el("span",{className:"arrows noprint"},
+                  el("button",{type:"button",textContent:"▲",title:"Früher liefern",ariaLabel:"Früher liefern",disabled:i === 0,onclick:() => move(i, -1)}),
+                  el("button",{type:"button",textContent:"▼",title:"Später liefern",ariaLabel:"Später liefern",disabled:i === here.length - 1,onclick:() => move(i, 1)})),
                 el("span",{className:o.termin && o.termin < today() ? "late" : "muted",textContent:o.termin ? "Liefertermin " + fmtDate(o.termin) : "ohne Liefertermin"})),
               o.adresse && el("div",{className:"address",textContent:o.adresse}),
               o.telefon && el("div",{textContent:"Kontakt: " + o.telefon}),
               el("div",{className:ready ? "" : "late",textContent: ready ? "Bereit: " + o.lager.map(storageText).join(" | ") : isDone(o) ? "Lagerort fehlt noch" : "Noch in Arbeit, als Nächstes: " + NAME[nextStep(o)]}),
-              el("div",{className:"row noprint"}, el("label",{},"Transport am",date), el("label",{className:"grow"},"Bemerkung",note),
+              readOnly ? o.transport?.bemerkung && el("div",{textContent:"Bemerkung: " + o.transport.bemerkung}) : el("div",{className:"row noprint"}, el("label",{},"Transport am",date), el("label",{className:"grow"},"Bemerkung",note),
                 el("button",{type:"button",textContent:"Planen",onclick:async () => {
                   try { await write("POST",`/api/orders/${o.id}/transport`,{datum:date.value,bemerkung:note.value}); say("Transport geplant"); draw(); } catch {} }}),
                 ready && el("button",{type:"button",className:"ok",textContent:"Ausgeliefert",onclick:async () => { await delivered(o, true); draw(); }})),
-              o.transport?.bemerkung && el("div",{className:"printonly",textContent:"Bemerkung: " + o.transport.bemerkung}));
+              !readOnly && o.transport?.bemerkung && el("div",{className:"printonly",textContent:"Bemerkung: " + o.transport.bemerkung}));
           }));
       }));
     }
@@ -525,7 +537,7 @@ const VERSION = "2026-12-11.4";   // same value as in server.py
     document.getElementById("wer").value = me.name;
     const nav = (text, onclick) => el("button",{type:"button",textContent:text,onclick});
     document.getElementById("menu").append(
-      ...[(me.role === "admin" || me.role === "buchhaltung") && nav("Zeiten", showTimes), me.role !== "buchhaltung" && nav("Transport", showTransport), office && nav("Kunden", showCustomers), office && nav("Protokoll", showLog), me.role === "admin" && nav("Benutzer", showUsers), office && nav("Gelöschte", showDeleted)].filter(Boolean),
+      ...[(me.role === "admin" || me.role === "buchhaltung") && nav("Zeiten", showTimes), nav("Transport", showTransport), office && nav("Kunden", showCustomers), office && nav("Protokoll", showLog), me.role === "admin" && nav("Benutzer", showUsers), office && nav("Gelöschte", showDeleted)].filter(Boolean),
       nav("Passwort ändern", () => changePassword(false)),
       nav("Abmelden", async () => { await api("POST","/api/logout",{}); location.reload(); }));
     applyStation();

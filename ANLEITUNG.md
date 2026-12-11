@@ -61,6 +61,8 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 | Erfassen, ändern, löschen, Protokoll | ja | ja | nein | nein |
 | Zeiten ansehen | ja (alle) | nein | nein | ja (nur fertige Aufträge) |
 | Zeiten korrigieren | ja | nein | nein | ja |
+| Transportplan ansehen | ja | ja | ja | ja |
+| Transport planen, Reihenfolge ändern | ja | ja | ja | nein (nur ansehen) |
 | Benutzer und Stationen verwalten | ja | nein | nein | nein |
 
 Passwort des Admins vergessen: `python3 server.py passwort admin`.
@@ -111,10 +113,12 @@ Verworfene Zeiten lassen sich nicht korrigieren.
 - **Ausgeliefert und Archiv:** Bei einem fertigen Auftrag (mit Lagerort) gibt es den Knopf «Ausgeliefert». Der Auftrag
   verschwindet dann aus «Fertig im Lager» und steht im «Archiv (ausgeliefert)» mit Datum und Name. Mit
   «Auslieferung zurücknehmen» geht er zurück ins Lager. Beides kommt ins Protokoll.
-- **Transportplanung** (Knopf «Transport», alle ausser Buchhaltung): zeigt alles, was noch nicht ausgeliefert ist und
+- **Transportplanung** (Knopf «Transport», alle Rollen): zeigt alles, was noch nicht ausgeliefert ist und
   bereit ist oder in den nächsten 14 Tagen geliefert werden muss, nach Tag gruppiert, mit Adresse, Kontakt und
   Lagerplatz. Pro Auftrag lassen sich Transportdatum und Bemerkung (Fahrzeug, Uhrzeit) festlegen und «Ausgeliefert»
-  melden. «Drucken» gibt eine Tourenliste ohne Knöpfe aus.
+  melden. Die Fahrten eines Tages sind nummeriert (1, 2, 3 …); mit ▲ und ▼ ändert man die Reihenfolge, sie wird
+  gespeichert und kommt ins Protokoll. Die Buchhaltung sieht den Plan nur an (keine Knöpfe).
+  «Drucken» gibt eine Tourenliste ohne Knöpfe in dieser Reihenfolge aus.
 - Nach der letzten Station öffnet sich die Lager-Seite. Ohne Angabe bleibt der Auftrag bei den laufenden («Lagerort fehlt»).
 - Zeiterfassung pro Auftrag als Excel: beim Auftrag oder unter «Zeiten» (Admin und Buchhaltung).
 

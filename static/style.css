@@ -107,3 +107,6 @@ dialog.transport{width:min(900px,96vw)}
   .tour{break-inside:avoid-page}
   .entry{break-inside:avoid}
 }
+.stop{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:var(--accent);color:var(--on-accent);font-weight:700;flex:0 0 auto}
+.arrows{display:flex;gap:4px}
+.arrows button{min-height:36px;padding:2px 12px}

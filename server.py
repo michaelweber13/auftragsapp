@@ -50,7 +50,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-11.4"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-11.5"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
@@ -862,7 +862,9 @@ class Handler(BaseHTTPRequestHandler):
                 if len(plan["bemerkung"]) > 200:
                     raise Fail(400, "Bemerkung: höchstens 200 Zeichen.")
                 before = data.get("transport")
-                if plan["datum"] or plan["bemerkung"]:
+                if before and before.get("pos"):
+                    plan["pos"] = before["pos"]   # keeps its place in the day's order
+                if plan["datum"] or plan["bemerkung"] or plan.get("pos"):
                     data["transport"] = plan
                 else:
                     data.pop("transport", None)
@@ -927,6 +929,22 @@ class Handler(BaseHTTPRequestHandler):
                 con.execute("UPDATE times SET stop=? WHERE order_id=? AND stop IS NULL", (time.time(), oid))
                 log(con, login, "Auftrag gelöscht", data["nr"], data)
                 return 200, {"ok": True}
+
+        if path == "/api/transport-reihenfolge" and method == "POST":
+            # The orders of one day in the order they are delivered.
+            if user["role"] == "buchhaltung":
+                raise Fail(403, "Dafür fehlt dir die Berechtigung.")
+            ids = body.get("ids")
+            if not isinstance(ids, list) or not 1 <= len(ids) <= 200 or not all(isinstance(i, str) for i in ids):
+                raise Fail(400, "Ungültige Reihenfolge.")
+            numbers = []
+            for pos, oid in enumerate(ids, 1):
+                data = get_order(con, oid)
+                data["transport"] = {"datum": "", "bemerkung": ""} | (data.get("transport") or {}) | {"pos": pos}
+                save_order(con, oid, data)
+                numbers.append(data["nr"])
+            log(con, login, "Transportreihenfolge geändert", ", ".join(numbers))
+            return 200, {"ok": True}
 
         if path in ("/api/times", "/api/times.csv") and method == "GET":
             if user["role"] not in ("admin", "buchhaltung"):

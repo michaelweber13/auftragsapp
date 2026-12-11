@@ -302,7 +302,7 @@ function renderOrder(v){
     el("div",{textContent:details(o)}), dateLine(o),
     o.adresse && el("div",{className:"address",textContent:"Lieferadresse: " + o.adresse}),
     o.telefon && el("div",{textContent:"Kontakt: " + o.telefon}),
-    o.transport && el("div",{textContent:"Transport geplant: " + [fmtDate(o.transport.datum), o.transport.bemerkung].filter(Boolean).join(" · ")}),
+    (o.transport?.datum || o.transport?.bemerkung) && el("div",{textContent:"Transport geplant: " + [fmtDate(o.transport.datum), o.transport.bemerkung].filter(Boolean).join(" · ")}),
     o.ausgeliefert && el("div",{className:"delivered",textContent:`Ausgeliefert ${fmtTime(o.ausgeliefert.zeit)} · ${o.ausgeliefert.wer}`}),
     o.lasertermin && el("div",{textContent:"Lasertermin: " + fmtDate(o.lasertermin)}),
     ...Object.entries(OPTIONS).filter(([k]) => route(o).includes(k)).map(([k,[key]]) => el("div",{textContent:`${NAME[k]}: ${o[key] || "noch nicht festgelegt"}`})),
