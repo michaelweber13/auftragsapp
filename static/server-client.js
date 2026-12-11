@@ -1,5 +1,5 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-11.3";   // same value as in server.py
+const VERSION = "2026-12-11.4";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -248,11 +248,59 @@ const VERSION = "2026-12-11.3";   // same value as in server.py
   }
 
 
+  async function delivered(o, yes){
+    try { await write("POST",`/api/orders/${o.id}/delivered`,{ausgeliefert:yes}); say(yes ? `Auftrag ${o.nr} ausgeliefert und im Archiv` : "Auslieferung zurückgenommen"); } catch {}
+  }
+
+  // ---- transport planning: what goes to which customer when ----
+  function showTransport(){
+    const box = el("div"), onlyReady = el("input",{type:"checkbox"});
+    const weekday = d => new Date(d + "T12:00").toLocaleDateString("de-CH",{weekday:"short",day:"2-digit",month:"2-digit",year:"numeric"});
+    const soon = new Date(Date.now() + 14 * 864e5).toISOString().slice(0,10);
+    function draw(){
+      // Not yet delivered: everything in stock, plus running orders due within two weeks or already planned.
+      const list = orders.filter(o => !o.ausgeliefert && (isFinished(o) || o.transport?.datum || (o.termin && o.termin <= soon)) && (!onlyReady.checked || isFinished(o)));
+      const day = o => o.transport?.datum || o.termin || "";
+      const days = [...new Set(list.map(day))].sort((a,b) => (a || "9999").localeCompare(b || "9999"));
+      box.replaceChildren(...(list.length ? [] : [el("p",{textContent:"Nichts zu planen."})]), ...days.map(d => {
+        const here = list.filter(o => day(o) === d).sort((a,b) => a.kunde.localeCompare(b.kunde,"de"));
+        return el("section",{className:"tour"},
+          el("h3",{className:"group" + (d && d < today() ? " late" : ""),textContent:(d ? weekday(d) : "Ohne Datum") + (d && d < today() ? " (vorbei)" : "") + ` · ${here.length}`}),
+          ...here.map(o => {
+            const date = el("input",{type:"date",value:o.transport?.datum || "",ariaLabel:"Transportdatum"});
+            const note = el("input",{value:o.transport?.bemerkung || "",maxLength:200,placeholder:"Fahrzeug, Uhrzeit, Bemerkung",ariaLabel:"Bemerkung"});
+            const ready = isFinished(o);
+            return el("div",{className:"entry stack"},
+              el("div",{className:"row"}, el("b",{className:"grow",textContent:`${o.kunde} · Auftrag ${o.nr}`}),
+                el("span",{className:o.termin && o.termin < today() ? "late" : "muted",textContent:o.termin ? "Liefertermin " + fmtDate(o.termin) : "ohne Liefertermin"})),
+              o.adresse && el("div",{className:"address",textContent:o.adresse}),
+              o.telefon && el("div",{textContent:"Kontakt: " + o.telefon}),
+              el("div",{className:ready ? "" : "late",textContent: ready ? "Bereit: " + o.lager.map(storageText).join(" | ") : isDone(o) ? "Lagerort fehlt noch" : "Noch in Arbeit, als Nächstes: " + NAME[nextStep(o)]}),
+              el("div",{className:"row noprint"}, el("label",{},"Transport am",date), el("label",{className:"grow"},"Bemerkung",note),
+                el("button",{type:"button",textContent:"Planen",onclick:async () => {
+                  try { await write("POST",`/api/orders/${o.id}/transport`,{datum:date.value,bemerkung:note.value}); say("Transport geplant"); draw(); } catch {} }}),
+                ready && el("button",{type:"button",className:"ok",textContent:"Ausgeliefert",onclick:async () => { await delivered(o, true); draw(); }})),
+              o.transport?.bemerkung && el("div",{className:"printonly",textContent:"Bemerkung: " + o.transport.bemerkung}));
+          }));
+      }));
+    }
+    onlyReady.onchange = draw;
+    const d = dialog("Transportplanung", true,
+      el("div",{className:"row noprint"}, el("label",{className:"check grow"}, onlyReady, "Nur Aufträge, die bereit sind"),
+        el("button",{type:"button",textContent:"Drucken",onclick:() => print()})),
+      el("span",{className:"muted noprint",textContent:"Gruppiert nach geplantem Transportdatum, sonst nach Liefertermin. Laufende Aufträge erscheinen, wenn der Liefertermin in den nächsten 14 Tagen ist."}),
+      box);
+    d.classList.add("transport");
+    draw();
+  }
+
   window.orderButtons = o => {
     if (!me) return [];
     const done = o.route.every(k => o.st?.[k]?.ende);
     return [
       done && me.role !== "buchhaltung" && el("button",{type:"button",className:o.lager?.length ? "" : "primary",textContent:o.lager?.length ? "Lagerung ändern" : "Lagerort erfassen",onclick:() => askStorage(o)}),
+      me.role !== "buchhaltung" && isFinished(o) && !o.ausgeliefert && el("button",{type:"button",className:"ok",textContent:"Ausgeliefert",onclick:() => delivered(o, true)}),
+      me.role !== "buchhaltung" && o.ausgeliefert && el("button",{type:"button",textContent:"Auslieferung zurücknehmen",onclick:() => delivered(o, false)}),
       (me.role === "admin" || me.role === "buchhaltung") && el("a",{className:"btn",href:`/api/orders/${o.id}/times.xlsx`,textContent:"Zeiterfassung als Excel"})
     ].filter(Boolean);
   };
@@ -293,11 +341,10 @@ const VERSION = "2026-12-11.3";   // same value as in server.py
         const open = opened.has(key), o = list[0];
         const toggle = () => { open ? opened.delete(key) : opened.add(key); draw(); };
         lines.push(el("tr",{className:"order-line" + (open ? " open" : ""),tabIndex:0,onclick:toggle,onkeydown:e => { if (e.key === "Enter") toggle(); }},
-          cell((open ? "▾ " : "▸ ") + o.nr, "nr"), cell(o.kunde), cell(o.lagerort || "–"), cell(o.termin ? o.termin.split("-").reverse().join(".") : "–"),
-          cell(o.finished ? "Fertig" : "Läuft", o.finished ? "" : "late"), cell(hours(sum(list)), "num")));
-        if (open) lines.push(el("tr",{className:"detail"}, el("td",{colSpan:6}, detail(list))));
+          cell(o.kunde), cell((open ? "▾ " : "▸ ") + o.nr, "nr"), cell(o.offerte || "–"), cell(o.termin ? o.termin.split("-").reverse().join(".") : "–")));
+        if (open) lines.push(el("tr",{className:"detail"}, el("td",{colSpan:4}, detail(list))));
       }
-      box.replaceChildren(shown.length ? table(["Auftrag","Kunde","Lagerort","Liefertermin","Status","Stunden"], lines, "times") : "");
+      box.replaceChildren(shown.length ? table(["Kunde","Auftrag","Offerte","Liefertermin"], lines, "times") : "");
     }
     // Ties are broken by the order number, newest first.
     function compare(a, b){
@@ -323,7 +370,10 @@ const VERSION = "2026-12-11.3";   // same value as in server.py
       });
       const o = list[0];
       return el("div",{className:"stack"},
-        o.offerte && el("div",{textContent:"Offerte: " + o.offerte}),
+        el("div",{className:"facts"},
+          el("span",{textContent:"Status: " + (o.ausgeliefert ? "Ausgeliefert " + when(o.ausgeliefert / 1000) : o.finished ? "Fertig, im Lager" : "Läuft")}),
+          el("span",{textContent:"Lagerort: " + (o.lagerort || "–")}),
+          el("b",{textContent:"Total: " + hours(sum(list))})),
         o.verzinkerei && el("div",{textContent:"Angebot Verzinkerei: " + o.verzinkerei}),
         ...Object.entries(o.material || {}).map(([k,m]) => el("div",{textContent:`Material ${NAME[k] || k}: ${materialText(m)}`})),
         table(["Station","Mitarbeiter","Stunden"], stations.map(name => { const mine = list.filter(r => r.station === name);
@@ -475,7 +525,7 @@ const VERSION = "2026-12-11.3";   // same value as in server.py
     document.getElementById("wer").value = me.name;
     const nav = (text, onclick) => el("button",{type:"button",textContent:text,onclick});
     document.getElementById("menu").append(
-      ...[(me.role === "admin" || me.role === "buchhaltung") && nav("Zeiten", showTimes), office && nav("Kunden", showCustomers), office && nav("Protokoll", showLog), me.role === "admin" && nav("Benutzer", showUsers), office && nav("Gelöschte", showDeleted)].filter(Boolean),
+      ...[(me.role === "admin" || me.role === "buchhaltung") && nav("Zeiten", showTimes), me.role !== "buchhaltung" && nav("Transport", showTransport), office && nav("Kunden", showCustomers), office && nav("Protokoll", showLog), me.role === "admin" && nav("Benutzer", showUsers), office && nav("Gelöschte", showDeleted)].filter(Boolean),
       nav("Passwort ändern", () => changePassword(false)),
       nav("Abmelden", async () => { await api("POST","/api/logout",{}); location.reload(); }));
     applyStation();

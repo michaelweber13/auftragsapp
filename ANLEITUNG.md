@@ -72,8 +72,8 @@ Die Zeit zählt für die Person, die gestartet bzw. fortgesetzt hat. Pausen müs
 sonst läuft die Zeit weiter (auch über Nacht). «1 Scan = Fertig» erfasst keine Zeit.
 «Zurücksetzen» nimmt die Zeit aus dem Total; sie bleibt als «verworfen» sichtbar.
 
-Unter **«Zeiten»** steht pro Auftrag eine Zeile mit dem Total; ein Klick darauf zeigt die Stunden pro Station
-und alle Einträge. Das Suchfeld oben findet Auftrag, Offerte, Kunde, Mitarbeiter und Station. Die Buchhaltung
+Unter **«Zeiten»** steht pro Auftrag eine Zeile mit Kunde, Auftrag, Offerte und Liefertermin; ein Klick darauf zeigt
+Status, Lagerort, Total, die Stunden pro Station und alle Einträge. Das Suchfeld oben findet Auftrag, Offerte, Kunde, Mitarbeiter und Station. Die Buchhaltung
 sieht nur fertige Aufträge (alle Stationen fertig und Lagerort erfasst); der Admin kann umschalten.
 Sortiert ist nach Lagerort (Reihenfolge Halle 1, Halle 2, Kleinteile H1, Kleinteile H2, Draussen); umstellbar auf
 Liefertermin, Auftragsnummer, Kunde oder Stunden.
@@ -108,6 +108,13 @@ Verworfene Zeiten lassen sich nicht korrigieren.
 - **Lasertermin:** Beim Erfassen angeben. Er steht in der Liste, bis Lasern fertig ist, und wird rot, wenn er vorbei ist.
 - Was beim Scannen passiert, stellt der Admin pro Benutzer unter «Benutzer» ein (auch für sich selbst).
 - Die Buchhaltung sieht beim Start die fertigen Aufträge, gruppiert nach Lagerort.
+- **Ausgeliefert und Archiv:** Bei einem fertigen Auftrag (mit Lagerort) gibt es den Knopf «Ausgeliefert». Der Auftrag
+  verschwindet dann aus «Fertig im Lager» und steht im «Archiv (ausgeliefert)» mit Datum und Name. Mit
+  «Auslieferung zurücknehmen» geht er zurück ins Lager. Beides kommt ins Protokoll.
+- **Transportplanung** (Knopf «Transport», alle ausser Buchhaltung): zeigt alles, was noch nicht ausgeliefert ist und
+  bereit ist oder in den nächsten 14 Tagen geliefert werden muss, nach Tag gruppiert, mit Adresse, Kontakt und
+  Lagerplatz. Pro Auftrag lassen sich Transportdatum und Bemerkung (Fahrzeug, Uhrzeit) festlegen und «Ausgeliefert»
+  melden. «Drucken» gibt eine Tourenliste ohne Knöpfe aus.
 - Nach der letzten Station öffnet sich die Lager-Seite. Ohne Angabe bleibt der Auftrag bei den laufenden («Lagerort fehlt»).
 - Zeiterfassung pro Auftrag als Excel: beim Auftrag oder unter «Zeiten» (Admin und Buchhaltung).
 

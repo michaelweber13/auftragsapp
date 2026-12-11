@@ -50,7 +50,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-11.3"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-11.4"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
@@ -221,7 +221,7 @@ def time_rows(con, query, status=None):
         if (status == "fertig" and not done) or (status == "laufend" and (done or r["order_id"] in deleted)):
             continue
         out.append({"finished": done, "termin": o.get("termin", ""), "lagerort": ", ".join(dict.fromkeys(x["ort"] for x in o.get("lager") or [])),
-                    "material": o.get("material") or {}, "verzinkerei": o.get("verzinkerei_offerte", ""), "entry": r["id"], "edited": bool(r["edited"]), "id": "" if r["order_id"] in deleted else r["order_id"], "nr": o.get("nr", ""), "offerte": o.get("offerte", ""), "kunde": o.get("kunde", ""),
+                    "material": o.get("material") or {}, "verzinkerei": o.get("verzinkerei_offerte", ""), "ausgeliefert": (o.get("ausgeliefert") or {}).get("zeit"), "entry": r["id"], "edited": bool(r["edited"]), "id": "" if r["order_id"] in deleted else r["order_id"], "nr": o.get("nr", ""), "offerte": o.get("offerte", ""), "kunde": o.get("kunde", ""),
                     "station": STATION_NAMES.get(r["station"], r["station"]), "name": r["name"], "start": r["start"],
                     "stop": r["stop"], "seconds": (r["stop"] or time.time()) - r["start"], "void": bool(r["void"])})
     return out
@@ -530,6 +530,8 @@ def order_workbook(con, oid, data):
     rows.append([("Total", 5), ("", 5), (total, 7, f"SUM(C{first}:C{last})"), (total / 1440, 6, f"SUM(D{first}:D{last})"), ("", 5)])
     if data.get("lager"):
         rows += [[], [("Lagerung", 5)]] + [[(storage_text(r), 0)] for r in data["lager"]]
+    if data.get("ausgeliefert"):
+        rows += [[], [("Ausgeliefert", 5), (f"{stamp(data['ausgeliefert']['zeit'] / 1000)} {data['ausgeliefert']['wer']}", 3)]]
     if data.get("notizen"):
         rows += [[], [("Notizen", 5)]] + [[(f"{stamp(n['zeit'] / 1000)} {n['wer']}: {n['text']}", 0)] for n in data["notizen"]]
     detail = [[(h, 2) for h in ("Station", "Mitarbeiter", "Start", "Ende", "Minuten", "Hinweis")]]
@@ -764,7 +766,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = con.execute("SELECT id,data FROM orders WHERE deleted=0 ORDER BY id")
             return 200, [{"id": r["id"], **json.loads(r["data"])} for r in rows]
 
-        m = re.fullmatch(r"/api/orders/(a-[a-z0-9]{8})(/book|/restore|/storage|/material|/verzinkerei|/notiz|/times\.xlsx)?", path)
+        m = re.fullmatch(r"/api/orders/(a-[a-z0-9]{8})(/book|/restore|/storage|/material|/verzinkerei|/notiz|/delivered|/transport|/times\.xlsx)?", path)
         if m:
             oid, sub = m.groups()
             if sub == "/book" and method == "POST":
@@ -786,6 +788,7 @@ class Handler(BaseHTTPRequestHandler):
                          "pause": action == "pause"}
                 data["st"][station] = entry
                 if not all_done(data) and data.pop("lager", None):
+                    data.pop("ausgeliefert", None)
                     log(con, login, "Lagerung verworfen (Auftrag wieder offen)", data["nr"])
                 save_order(con, oid, data)
                 track_time(con, user, oid, station, action, now)
@@ -836,6 +839,35 @@ class Handler(BaseHTTPRequestHandler):
                 before, data["verzinkerei_offerte"] = data.get("verzinkerei_offerte", ""), number.strip()
                 save_order(con, oid, data)
                 log(con, login, "Angebotsnummer Verzinkerei erfasst", data["nr"], {"vorher": before, "nachher": data["verzinkerei_offerte"]})
+                return 200, {"ok": True}
+            if sub in ("/delivered", "/transport") and method == "POST":
+                if user["role"] == "buchhaltung":
+                    raise Fail(403, "Dafür fehlt dir die Berechtigung.")
+                data = get_order(con, oid)
+                if sub == "/delivered":
+                    # Delivered orders go to the archive; taking it back is possible and logged too.
+                    if body.get("ausgeliefert"):
+                        if not finished(data):
+                            raise Fail(400, "Nur fertige Aufträge mit Lagerort können ausgeliefert werden.")
+                        before, data["ausgeliefert"] = None, {"zeit": int(time.time() * 1000), "wer": user["name"]}
+                        action = "Ausgeliefert"
+                    else:
+                        before, action = data.pop("ausgeliefert", None), "Auslieferung zurückgenommen"
+                    save_order(con, oid, data)
+                    log(con, login, action, data["nr"], {"vorher": before, "nachher": data.get("ausgeliefert")})
+                    return 200, {"ok": True}
+                plan = {"datum": str(body.get("datum") or ""), "bemerkung": str(body.get("bemerkung") or "").strip()}
+                if plan["datum"] and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", plan["datum"]):
+                    raise Fail(400, "Ungültiges Transportdatum.")
+                if len(plan["bemerkung"]) > 200:
+                    raise Fail(400, "Bemerkung: höchstens 200 Zeichen.")
+                before = data.get("transport")
+                if plan["datum"] or plan["bemerkung"]:
+                    data["transport"] = plan
+                else:
+                    data.pop("transport", None)
+                save_order(con, oid, data)
+                log(con, login, "Transport geplant", data["nr"], {"vorher": before, "nachher": data.get("transport")})
                 return 200, {"ok": True}
             if sub == "/notiz" and method == "POST":
                 data = get_order(con, oid)

@@ -94,3 +94,16 @@ h3.group{font-family:var(--head);font-size:21px;margin:8px 0 0;border-bottom:2px
 .pos>.inline-input{flex:0 1 230px;min-width:0}
 .pos>label.check{flex:0 1 210px}
 .pos>input.nr{margin-left:auto}
+.facts{display:flex;flex-wrap:wrap;gap:6px 24px}
+.delivered{color:var(--done);font-weight:600}
+h3.late{color:var(--late)}
+dialog.transport{width:min(900px,96vw)}
+.printonly{display:none}
+@media print{
+  body>main,dialog::backdrop{display:none!important}
+  dialog.transport{position:static;width:auto;max-height:none;overflow:visible;border:0;padding:0}
+  dialog.transport .dhead button,.noprint{display:none!important}
+  .printonly{display:block}
+  .tour{break-inside:avoid-page}
+  .entry{break-inside:avoid}
+}

@@ -36,6 +36,7 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 - Pro Auftrag: Entgraten «Weber»/«Von Hand» (`entgraten_art`), Walzen «Gross»/«Klein» (`walzen_art`), Lasertermin (`lasertermin`)
 - Verzinken: Angebotsnummer der Verzinkerei (`verzinkerei_offerte` im Auftrag), schon beim Erfassen
 - Notizen pro Auftrag (`notizen`, nur anhängen), jede Rolle kann eine Notiz hinzufügen
+- Ausgeliefert (`ausgeliefert` = {zeit, wer}) bringt den Auftrag ins Archiv; Transportplanung pro Auftrag in `transport` = {datum, bemerkung}
 - Rollen: Admin, Büro, Werkstatt, Buchhaltung (Rechte-Tabelle in `ANLEITUNG.md`, Abschnitt 4)
 - Auftragsnummer fortlaufend automatisch (höchste + 1), nicht änderbar
 - Zeiterfassung: Start, Pause, Weiter, Fertig; Zeit zählt für die Person, die gestartet/fortgesetzt hat

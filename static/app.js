@@ -98,7 +98,7 @@ function renderList(v){
         // A hand scanner may fire while the cursor is in the search field.
         onkeydown:e => { if (e.key === "Enter" && /#a-[a-z0-9]{8}\s*$/.test(query)) { const code = query; query = e.target.value = ""; openCode(code); } }}),
       el("select",{id:"bereich",ariaLabel:"Welche Aufträge",onchange:e => { scope = e.target.value; e.target.blur(); drawResults(); }},
-        ...[["offen","Laufende"],["fertig","Fertige"],["alle","Alle"]].map(([value,textContent]) => el("option",{value,textContent,selected:value === scope})))),
+        ...[["offen","Laufende"],["fertig","Fertig im Lager"],["archiv","Archiv (ausgeliefert)"],["alle","Alle"]].map(([value,textContent]) => el("option",{value,textContent,selected:value === scope})))),
     el("div",{id:"results"}),
     el("div",{className:"row"}, downloads && el("button",{className:"office",textContent:"Alle Aufträge als Excel sichern (CSV)",onclick:exportCsv})));
   drawResults();
@@ -111,19 +111,20 @@ function drawResults(){
   // The station filter applies to the normal work list only; a search covers all stations.
   const st = !words.length && scope === "offen" ? $("station").value : "";
   const onlyNow = !!st && store.get("alle") !== "1";
-  const inScope = orders.filter(o => scope === "alle" || isFinished(o) === (scope === "fertig"));
+  const inScope = orders.filter(o => scope === "alle" || (scope === "offen" ? !isFinished(o) : scope === "fertig" ? isFinished(o) && !o.ausgeliefert : !!o.ausgeliefert));
   // "Alle meine Stationen": only orders that pass one of the user's fixed stations.
   const mineOnly = o => st || !window.myStations || route(o).some(k => window.myStations.includes(k));
   const here = inScope.filter(o => (!st || route(o).includes(st)) && mineOnly(o) && words.every(w => matches(searchText(o), w)));
   const found = here.filter(o => !onlyNow || isCurrent(o,st))
     .sort((a,b) => isFinished(a) - isFinished(b) || !!b.express - !!a.express || (a.termin || "9999").localeCompare(b.termin || "9999"));
   const later = onlyNow ? here.filter(o => stepState(o,st) < 2 && !isCurrent(o,st)).length : 0;
-  const what = {offen:"Laufende Aufträge",fertig:"Fertige Aufträge",alle:"Alle Aufträge"}[scope];
+  const what = {offen:"Laufende Aufträge",fertig:"Fertige Aufträge im Lager",archiv:"Archiv: ausgelieferte Aufträge",alle:"Alle Aufträge"}[scope];
+  if (scope === "archiv") found.sort((a,b) => b.ausgeliefert.zeit - a.ausgeliefert.zeit);
   $("listtitle").textContent = words.length ? `${what}: ${found.length} Treffer` : !st ? what : (onlyNow ? "Jetzt bei " : "Alle für ") + NAME[st];
   if (st) box.append(el("label",{className:"check"}, el("input",{type:"checkbox",id:"onlynow",checked:onlyNow,onchange:e => { store.set("alle", e.target.checked ? "" : "1"); e.target.blur(); drawResults(); }}), "Nur aktuelle Aufträge"));
   if (later) box.append(el("span",{className:"muted",textContent:`Noch bei früheren Stationen: ${later}`}));
-  if (!found.length) box.append(el("p",{textContent: !orders.length ? "Noch keine Aufträge. Erfasse den ersten mit «Neuer Auftrag»." : words.length ? "Kein Auftrag passt zur Suche." : scope === "fertig" ? "Noch keine fertigen Aufträge." : "Hier ist nichts offen."}));
-  const status = o => isDone(o) ? el("span",{className: o.lager?.length ? "muted" : "late",textContent: o.lager?.length ? "Fertig · " + o.lager.map(storageText).join(" | ") : "Lagerort fehlt"}) : !st || onlyNow ? null : el("span",{className:"muted",textContent: stepState(o,st) === 2 ? "Hier erledigt" : isCurrent(o,st) ? "Bereit" : "Wartet auf " + NAME[nextStep(o)]});
+  if (!found.length) box.append(el("p",{textContent: !orders.length ? "Noch keine Aufträge. Erfasse den ersten mit «Neuer Auftrag»." : words.length ? "Kein Auftrag passt zur Suche." : scope === "fertig" ? "Keine fertigen Aufträge im Lager." : scope === "archiv" ? "Noch nichts ausgeliefert." : "Hier ist nichts offen."}));
+  const status = o => o.ausgeliefert ? el("span",{className:"muted",textContent:`Ausgeliefert ${fmtTime(o.ausgeliefert.zeit)} · ${o.ausgeliefert.wer}`}) : isDone(o) ? el("span",{className: o.lager?.length ? "muted" : "late",textContent: o.lager?.length ? "Fertig · " + o.lager.map(storageText).join(" | ") : "Lagerort fehlt"}) : !st || onlyNow ? null : el("span",{className:"muted",textContent: stepState(o,st) === 2 ? "Hier erledigt" : isCurrent(o,st) ? "Bereit" : "Wartet auf " + NAME[nextStep(o)]});
   const card = o => el("button",{className:"panel order" + (o.express ? " express" : ""),onclick:() => go("order",o.id)},
     o.express && el("span",{className:"tag",textContent:"EXPRESS"}),
     el("span",{className:"row"}, el("b",{className:"grow",textContent:`${o.nr} · ${o.kunde}`}), dateLine(o)),
@@ -301,6 +302,8 @@ function renderOrder(v){
     el("div",{textContent:details(o)}), dateLine(o),
     o.adresse && el("div",{className:"address",textContent:"Lieferadresse: " + o.adresse}),
     o.telefon && el("div",{textContent:"Kontakt: " + o.telefon}),
+    o.transport && el("div",{textContent:"Transport geplant: " + [fmtDate(o.transport.datum), o.transport.bemerkung].filter(Boolean).join(" · ")}),
+    o.ausgeliefert && el("div",{className:"delivered",textContent:`Ausgeliefert ${fmtTime(o.ausgeliefert.zeit)} · ${o.ausgeliefert.wer}`}),
     o.lasertermin && el("div",{textContent:"Lasertermin: " + fmtDate(o.lasertermin)}),
     ...Object.entries(OPTIONS).filter(([k]) => route(o).includes(k)).map(([k,[key]]) => el("div",{textContent:`${NAME[k]}: ${o[key] || "noch nicht festgelegt"}`})),
     ...route(o).filter(k => MATERIAL.includes(k) && (o.material?.[k] || stepState(o,k) === 2)).map(k => el("div",{className:"row"},
