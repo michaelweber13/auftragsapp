@@ -1,10 +1,21 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-11.5";   // same value as in server.py
+const VERSION = "2026-12-11.6";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
   let me = null, signedIn;
   const ready = new Promise(r => signedIn = r);
+
+  // ---- light / dark, remembered on this device ----
+  const dark = () => (document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
+  try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+  function themeButton(){
+    const b = el("button",{type:"button",id:"theme",className:"small"});
+    const show = () => { b.textContent = dark() ? "☀ Hell" : "☾ Dunkel"; b.title = b.ariaLabel = dark() ? "Zum hellen Modus wechseln" : "Zum dunklen Modus wechseln"; };
+    b.onclick = () => { const t = dark() ? "light" : "dark"; document.documentElement.dataset.theme = t; try { localStorage.setItem("theme", t); } catch {} show(); };
+    show();
+    return b;
+  }
 
   async function api(method, path, body){
     const res = await fetch(path, {method, headers: method === "GET" ? {} : {"Content-Type":"application/json","X-App":"1"}, body: body ? JSON.stringify(body) : undefined});
@@ -433,6 +444,158 @@ const VERSION = "2026-12-11.5";   // same value as in server.py
   }
   const d_focus = input => setTimeout(() => input.focus());
 
+  // ---- offers: office writes them, accounting reads them ----
+  const chf = n => (Math.round(n * 100) / 100).toLocaleString("de-CH",{minimumFractionDigits:2,maximumFractionDigits:2});
+  const num = v => { const n = parseFloat(String(v ?? "").replace(/['’\s]/g,"").replace(",",".")); return isFinite(n) ? n : 0; };
+  // Net after discount, VAT, total rounded to 5 Rappen (same as the server).
+  function offerSums(o){
+    const sub = o.positionen.reduce((t,p) => t + num(p.menge) * num(p.preis), 0), off = sub * num(o.rabatt) / 100, net = sub - off, vat = net * num(o.mwst) / 100;
+    return {sub, off, net, vat, total: Math.round((net + vat) * 20) / 20};
+  }
+  const OFFER_STATUS = [["offen","Offen"],["angenommen","Angenommen"],["abgelehnt","Abgelehnt"]];
+  const plusDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0,10);
+  let offers = [];
+  window.offerTaken = async (id, nr) => {
+    const o = offers.find(x => x.id === id);
+    if (o) try { await api("PATCH","/api/offers/" + id,{...o,status:"angenommen",auftrag:String(nr || "")}); } catch {}
+  };
+
+  async function showOffers(){
+    const readOnly = !["admin","buero"].includes(me.role);
+    const box = el("div",{className:"stack"});
+    const d = dialog("Offerten", true, box);
+    d.classList.add("printable","offers");
+    const load = async () => { offers = await api("GET","/api/offers"); };
+
+    async function list(){
+      await load();
+      const search = el("input",{type:"search",className:"grow",placeholder:"Suchen: Nummer, Kunde, Betreff",ariaLabel:"Offerten durchsuchen"});
+      const status = select("Status", [["","Alle"], ...OFFER_STATUS], "");
+      const rows = el("div");
+      const draw = () => {
+        const w = search.value.trim().toLowerCase();
+        const found = offers.filter(o => (!status.value || o.status === status.value) && (!w || [o.nr, o.kunde, o.betreff, o.auftrag].join(" ").toLowerCase().includes(w)));
+        rows.replaceChildren(found.length ? table(["Nr.","Datum","Kunde","Betreff","Total CHF","Status"], found.map(o => {
+          const tr = el("tr",{className:"click",tabIndex:0,onclick:() => edit(o),onkeydown:e => { if (e.key === "Enter") edit(o); }},
+            cell(String(o.nr)), cell(fmtDate(o.datum)), cell(o.kunde), cell(o.betreff), cell(chf(offerSums(o).total),"num"),
+            cell(OFFER_STATUS.find(([v]) => v === o.status)[1] + (o.auftrag ? ` (Auftrag ${o.auftrag})` : "")));
+          return tr;
+        })) : el("p",{textContent: offers.length ? "Keine Offerte passt zur Suche." : "Noch keine Offerten."}));
+      };
+      search.oninput = status.onchange = draw;
+      box.replaceChildren(el("div",{className:"row"}, search, status, !readOnly && el("button",{type:"button",className:"primary",textContent:"Neue Offerte",onclick:() => edit(null)})), rows);
+      draw();
+    }
+
+    function edit(old){
+      const o = structuredClone(old || {kunde:"",adresse:"",kontakt:"",betreff:"",datum:today(),gueltig:plusDays(30),status:"offen",rabatt:0,mwst:8.1,
+        einleitung:"Besten Dank für Ihre Anfrage. Gerne unterbreiten wir Ihnen folgendes Angebot:",
+        schluss:"Wir freuen uns auf Ihren Auftrag und stehen für Fragen gerne zur Verfügung.\nFreundliche Grüsse",
+        positionen:[{text:"",menge:1,einheit:"Stk",preis:0}]});
+      const input = (key, props) => el("input",{value:o[key] ?? "",disabled:readOnly,oninput:e => { o[key] = e.target.value; sums(); },...props});
+      const area = (key, rows) => el("textarea",{rows,value:o[key] || "",maxLength:3000,disabled:readOnly,oninput:e => { o[key] = e.target.value; }});
+      const kunde = input("kunde",{maxLength:300,required:true,autocomplete:"off"}), adresse = area("adresse",3), kontakt = input("kontakt",{maxLength:300,autocomplete:"off"});
+      adresse.maxLength = 300;
+      kunde.setAttribute("list","offer-kunden"); kontakt.setAttribute("list","offer-kontakte");
+      const people = el("datalist",{id:"offer-kontakte"});
+      kunde.addEventListener("input", () => {
+        const c = window.customers.find(x => x.name.toLowerCase() === kunde.value.trim().toLowerCase());
+        if (!c) return;
+        people.replaceChildren(...c.kontakte.map(k => el("option",{value:contactText(k)})));
+        if (!adresse.value.trim()) adresse.value = o.adresse = c.adresse;
+        if (!kontakt.value.trim() && c.kontakte[0]) kontakt.value = o.kontakt = contactText(c.kontakte[0]);
+      });
+      const lines = el("tbody"), totals = el("div",{className:"totals"});
+      function sums(){
+        const s = offerSums(o);
+        lines.querySelectorAll("td.amount").forEach((td,i) => { td.textContent = chf(num(o.positionen[i].menge) * num(o.positionen[i].preis)); });
+        totals.replaceChildren(...[
+          el("div",{},"Zwischensumme",el("span",{textContent:chf(s.sub)})),
+          num(o.rabatt) > 0 && el("div",{},`Rabatt ${num(o.rabatt)} %`,el("span",{textContent:"− " + chf(s.off)})),
+          num(o.rabatt) > 0 && el("div",{},"Netto",el("span",{textContent:chf(s.net)})),
+          el("div",{},`MWST ${num(o.mwst)} %`,el("span",{textContent:chf(s.vat)})),
+          el("div",{className:"total"},"Total CHF",el("span",{textContent:chf(s.total)}))].filter(Boolean));
+        paper();
+      }
+      function drawLines(){
+        lines.replaceChildren(...o.positionen.map((p,i) => {
+          const f = (key, props) => el("input",{value:p[key] ?? "",disabled:readOnly,ariaLabel:props.ariaLabel,oninput:e => { p[key] = e.target.value; sums(); },...props});
+          return el("tr",{},
+            cell(String(i + 1)),
+            el("td",{}, el("textarea",{rows:2,value:p.text,maxLength:2000,disabled:readOnly,ariaLabel:"Beschreibung Position " + (i + 1),placeholder:"Beschreibung",oninput:e => { p.text = e.target.value; paper(); }})),
+            el("td",{}, f("menge",{inputMode:"decimal",className:"num",ariaLabel:"Menge"})),
+            el("td",{}, f("einheit",{maxLength:20,className:"unit",ariaLabel:"Einheit"})),
+            el("td",{}, f("preis",{inputMode:"decimal",className:"num",ariaLabel:"Preis pro Einheit"})),
+            el("td",{className:"num amount"}),
+            el("td",{}, !readOnly && el("button",{type:"button",textContent:"✕",title:"Position entfernen",ariaLabel:"Position entfernen",onclick:() => { o.positionen.splice(i,1); drawLines(); }})));
+        }));
+        sums();
+      }
+      // The printed offer; leaves room at the top for the company letterhead.
+      const sheet = el("div",{className:"paper printonly"});
+      function paper(){
+        const s = offerSums(o);
+        sheet.replaceChildren(
+          el("div",{className:"letterhead"}),
+          el("div",{className:"to address",textContent:[o.kunde, o.kontakt && "z. Hd. " + o.kontakt.split(" · ")[0], o.adresse].filter(Boolean).join("\n")}),
+          el("h2",{textContent:`Offerte ${old?.nr || ""}`}),
+          el("div",{className:"facts"}, el("span",{textContent:"Datum: " + fmtDate(o.datum)}), o.gueltig && el("span",{textContent:"Gültig bis: " + fmtDate(o.gueltig)}), el("span",{textContent:"Bearbeitet von: " + (o.von || me.name)})),
+          o.betreff && el("p",{}, el("b",{textContent:o.betreff})),
+          o.einleitung && el("p",{className:"address",textContent:o.einleitung}),
+          el("table",{}, el("thead",{}, el("tr",{}, ...["Pos.","Beschreibung","Menge","Einheit","Preis","Betrag CHF"].map(h => el("th",{textContent:h})))),
+            el("tbody",{}, ...o.positionen.filter(p => p.text || num(p.preis)).map((p,i) => el("tr",{}, cell(String(i + 1)), el("td",{className:"address",textContent:p.text}),
+              cell(String(num(p.menge)),"num"), cell(p.einheit), cell(chf(num(p.preis)),"num"), cell(chf(num(p.menge) * num(p.preis)),"num"))))),
+          el("div",{className:"totals"},
+            el("div",{},"Zwischensumme",el("span",{textContent:chf(s.sub)})),
+            num(o.rabatt) > 0 && el("div",{},`Rabatt ${num(o.rabatt)} %`,el("span",{textContent:"− " + chf(s.off)})),
+            el("div",{},`MWST ${num(o.mwst)} %`,el("span",{textContent:chf(s.vat)})),
+            el("div",{className:"total"},"Total CHF",el("span",{textContent:chf(s.total)}))),
+          o.schluss && el("p",{className:"address",textContent:o.schluss}));
+      }
+      const error = el("div",{className:"late",role:"alert"});
+      async function save(quiet){
+        error.textContent = "";
+        if (!o.kunde.trim()) { error.textContent = "Der Kunde ist Pflicht."; kunde.focus(); return null; }
+        try {
+          const r = old ? await api("PATCH","/api/offers/" + old.id, o) : await api("POST","/api/offers", o);
+          await load(); await loadCustomers();
+          old = offers.find(x => x.id === r.id); Object.assign(o, structuredClone(old));
+          title.textContent = `Offerte ${old.nr}`; take.hidden = readOnly; paper();
+          if (!quiet) say(`Offerte ${old.nr} gespeichert`);
+          return old;
+        } catch (x) { error.textContent = x.message; return null; }
+      }
+      const title = el("h3",{className:"grow",textContent:old ? `Offerte ${old.nr}` : "Neue Offerte"});
+      const take = el("button",{type:"button",hidden:!old || readOnly,textContent:"Auftrag daraus erstellen",onclick:async () => {
+        const saved = await save(true); if (!saved) return;
+        d.close();
+        window.newOrderFrom({offerId:saved.id, offerte:String(saved.nr), kunde:saved.kunde, adresse:saved.adresse, telefon:saved.kontakt, beschrieb:saved.betreff,
+          menge: saved.positionen.length === 1 && num(saved.positionen[0].menge) >= 1 ? String(Math.round(num(saved.positionen[0].menge))) : ""});
+      }});
+      box.replaceChildren(
+        el("div",{className:"row noprint"}, el("button",{type:"button",textContent:"← Alle Offerten",onclick:list}), title),
+        el("div",{className:"stack noprint"},
+          el("div",{className:"grid"}, el("label",{},"Kunde",kunde,el("datalist",{id:"offer-kunden"}, ...window.customers.map(c => el("option",{value:c.name})))), el("label",{},"Kontaktperson",kontakt,people),
+            el("label",{},"Datum",input("datum",{type:"date"})), el("label",{},"Gültig bis",input("gueltig",{type:"date"}))),
+          el("div",{className:"grid"}, el("label",{},"Adresse",adresse), el("label",{},"Betreff",input("betreff",{maxLength:300,placeholder:"z. B. Geländer Treppenhaus"}))),
+          el("label",{},"Einleitung",area("einleitung",2)),
+          el("b",{textContent:"Positionen"}),
+          el("div",{className:"tablebox"}, el("table",{className:"lines"}, el("thead",{}, el("tr",{}, ...["Pos.","Beschreibung","Menge","Einheit","Preis CHF","Betrag CHF",""].map(h => el("th",{textContent:h})))), lines)),
+          !readOnly && el("div",{className:"row"}, el("button",{type:"button",textContent:"+ Position",onclick:() => { o.positionen.push({text:"",menge:1,einheit:"Stk",preis:0}); drawLines(); lines.lastChild.querySelector("textarea").focus(); }})),
+          el("div",{className:"row"}, el("label",{},"Rabatt %",input("rabatt",{inputMode:"decimal",className:"num"})), el("label",{},"MWST %",input("mwst",{inputMode:"decimal",className:"num"})), el("div",{className:"grow"}), totals),
+          el("label",{},"Schlusstext",area("schluss",3)),
+          el("label",{},"Status",(() => { const s = select("Status", OFFER_STATUS, o.status, e => { o.status = e.target.value; }); s.disabled = readOnly; return s; })()),
+          old?.auftrag && el("div",{textContent:`Daraus erstellt: Auftrag ${old.auftrag}`}),
+          error,
+          el("div",{className:"row"}, !readOnly && el("button",{type:"button",className:"primary",textContent:"Speichern",onclick:() => save()}),
+            el("button",{type:"button",textContent:"Drucken / PDF",onclick:async () => { if (!readOnly && !(await save(true))) return; print(); }}), take)),
+        sheet);
+      drawLines();
+      if (!readOnly) kunde.focus();
+    }
+    list();
+  }
+
   async function showLog(){
     const rows = await api("GET","/api/log");
     dialog("Protokoll", true,
@@ -515,6 +678,7 @@ const VERSION = "2026-12-11.5";   // same value as in server.py
 
   // ---- login ----
   async function boot(){
+    if (!document.getElementById("theme")) document.getElementById("who").after(themeButton());
     document.getElementById("kamera").onclick = camera;
     // Without HTTPS (home network test) browsers block the live camera; the photo button still works.
     document.getElementById("kamera").hidden = !window.isSecureContext;
@@ -537,7 +701,9 @@ const VERSION = "2026-12-11.5";   // same value as in server.py
     document.getElementById("wer").value = me.name;
     const nav = (text, onclick) => el("button",{type:"button",textContent:text,onclick});
     document.getElementById("menu").append(
-      ...[(me.role === "admin" || me.role === "buchhaltung") && nav("Zeiten", showTimes), nav("Transport", showTransport), office && nav("Kunden", showCustomers), office && nav("Protokoll", showLog), me.role === "admin" && nav("Benutzer", showUsers), office && nav("Gelöschte", showDeleted)].filter(Boolean),
+      ...[(me.role === "admin" || me.role === "buchhaltung") && nav("Zeiten", showTimes), nav("Transport", showTransport), nav("Archiv", () => window.showArchive()),
+        (office || me.role === "buchhaltung") && nav("Offerten", () => showOffers()), office && nav("Kunden", showCustomers),
+        me.role === "admin" && nav("Protokoll", showLog), me.role === "admin" && nav("Benutzer", showUsers), office && nav("Gelöschte", showDeleted)].filter(Boolean),
       nav("Passwort ändern", () => changePassword(false)),
       nav("Abmelden", async () => { await api("POST","/api/logout",{}); location.reload(); }));
     applyStation();

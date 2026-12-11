@@ -17,7 +17,7 @@ Ich bin kein Programmierer: Änderungen kurz und verständlich erklären.
 - `ANLEITUNG.md` – Anleitung für Benutzer. Bei Änderungen am Verhalten mit nachführen.
 - `Caddyfile` – Beispiel für HTTPS mit Caddy.
 
-Datenbank-Tabellen: `users` (`station` = Standard, `stations` = feste Stationen bei `locked`), `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung), `customers` (Name, Adresse, `kontakte` als JSON-Liste; wird beim Speichern eines Auftrags nachgeführt; im Auftrag steht die Kontaktperson in `telefon`).
+Datenbank-Tabellen: `users` (`station` = Standard, `stations` = feste Stationen bei `locked`), `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung), `offers` (Offerten), `customers` (Name, Adresse, `kontakte` als JSON-Liste; wird beim Speichern eines Auftrags nachgeführt; im Auftrag steht die Kontaktperson in `telefon`).
 Material von Scheren/Sägen steht im Auftrag unter `material`.
 Neue Spalten nur über `migrate()` in `server.py`, damit bestehende Datenbanken weiter funktionieren.
 
@@ -33,7 +33,12 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 
 ## Fachliche Regeln
 - Stationen in Standardreihenfolge (so von Michael gewünscht): Lasern, Kanten, Schweissen, Entgraten, Zusammenbauen, Grundieren, Verzinken, Bohren/Senken, Gewindeschneiden, Scheren, Trowalisieren, Walzen, Sägen
-- Pro Auftrag: Entgraten «Weber»/«Von Hand» (`entgraten_art`), Walzen «Gross»/«Klein» (`walzen_art`), Lasertermin (`lasertermin`)
+- Pro Auftrag: Kanten K40/K250/K320/K1000 (`kanten_art`), Schweissen «Laser» (`schweissen_art`), Entgraten «Weber»/«Von Hand» (`entgraten_art`),
+  Walzen «Gross»/«Klein» (`walzen_art`), Grundieren Farbe (`grundieren_farbe`), Lasertermin (`lasertermin`).
+  Optionen beim Erfassen immer sichtbar, eckige Kästchen (nur eines pro Station); Pflicht nur bei Entgraten und Walzen
+- Offerten: Tabelle `offers` (`nr` fortlaufend, Rest als JSON in `data`: Kunde, Positionen, Rabatt, MWST 8.1 %, Status, `auftrag`);
+  Admin/Büro schreiben, Buchhaltung liest; Total auf 5 Rappen gerundet; «Auftrag daraus erstellen» füllt neuen Auftrag vor
+- Protokoll sieht nur der Admin; «Archiv» als Knopf oben; Schalter Hell/Dunkel pro Gerät (`localStorage` «theme»)
 - Verzinken: Angebotsnummer der Verzinkerei (`verzinkerei_offerte` im Auftrag), schon beim Erfassen
 - Notizen pro Auftrag (`notizen`, nur anhängen), jede Rolle kann eine Notiz hinzufügen
 - Ausgeliefert (`ausgeliefert` = {zeit, wer}) bringt den Auftrag ins Archiv; Transportplanung pro Auftrag in `transport` = {datum, bemerkung, pos} (`pos` = Reihenfolge am Tag, Buchhaltung nur lesen)

@@ -58,7 +58,9 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 |---|---|---|---|---|
 | Aufträge sehen und suchen | ja | ja | ja | ja |
 | Buchen (Start, Pause, Fertig) | ja | ja | ja | nein |
-| Erfassen, ändern, löschen, Protokoll | ja | ja | nein | nein |
+| Erfassen, ändern, löschen | ja | ja | nein | nein |
+| Protokoll ansehen | ja | nein | nein | nein |
+| Offerten schreiben | ja | ja | nein | nein (nur ansehen) |
 | Zeiten ansehen | ja (alle) | nein | nein | ja (nur fertige Aufträge) |
 | Zeiten korrigieren | ja | nein | nein | ja |
 | Transportplan ansehen | ja | ja | ja | ja |
@@ -100,18 +102,21 @@ Verworfene Zeiten lassen sich nicht korrigieren.
 - **Notizen:** Beim Erfassen kann eine erste Notiz mitgegeben werden. Danach kann jede Person beim Auftrag mit
   «Notiz hinzufügen» weitere anfügen. Notizen bleiben mit Zeit und Name beim Auftrag stehen, auch wenn er fertig ist,
   und lassen sich nicht löschen. Die neueste steht auch in der Auftragsliste und alle stehen im Stunden-Excel.
-- **Verzinken:** Ist Verzinken angekreuzt, erscheint direkt daneben das Feld «Angebotsnummer Verzinkerei».
+- **Verzinken:** Direkt daneben steht immer das Feld «Angebotsnummer Verzinkerei».
   Sie lässt sich auch später beim Auftrag eingeben oder ändern.
   Sie ist über die Suche auffindbar und steht im Stunden-Excel.
 - Stationen: Lasern, Kanten, Schweissen, Entgraten, Zusammenbauen, Grundieren, Verzinken, Bohren/Senken,
   Gewindeschneiden, Scheren, Trowalisieren, Walzen, Sägen. Für die Reihenfolge ab 10 die zweistellige Zahl eintippen.
-- **Entgraten und Walzen:** Ist Entgraten angekreuzt, muss direkt daneben «Weber» oder «Von Hand» angekreuzt werden, bei Walzen
-  «Gross» oder «Klein». Das steht danach bei der Station, z. B. «Entgraten (Weber)» oder «Walzen (Gross)».
+- **Optionen neben den Stationen** (immer sichtbar, eckige Kästchen, pro Station nur eines ankreuzbar):
+  Kanten «K40», «K250», «K320» oder «K1000»; Schweissen «Laser»; Entgraten «Weber» oder «Von Hand» (Pflicht);
+  Walzen «Gross» oder «Klein» (Pflicht); bei Grundieren ein Feld für die Farbe. Wer eine Option ankreuzt oder
+  etwas einträgt, kreuzt die Station automatisch mit an. Die Wahl steht danach bei der Station,
+  z. B. «Kanten (K250)», «Schweissen (Laser)», «Walzen (Gross)», und im Stunden-Excel.
 - **Lasertermin:** Beim Erfassen angeben. Er steht in der Liste, bis Lasern fertig ist, und wird rot, wenn er vorbei ist.
 - Was beim Scannen passiert, stellt der Admin pro Benutzer unter «Benutzer» ein (auch für sich selbst).
 - Die Buchhaltung sieht beim Start die fertigen Aufträge, gruppiert nach Lagerort.
 - **Ausgeliefert und Archiv:** Bei einem fertigen Auftrag (mit Lagerort) gibt es den Knopf «Ausgeliefert». Der Auftrag
-  verschwindet dann aus «Fertig im Lager» und steht im «Archiv (ausgeliefert)» mit Datum und Name. Mit
+  verschwindet dann aus «Fertig im Lager» und steht im Archiv (Knopf «Archiv» oben) mit Datum und Name. Mit
   «Auslieferung zurücknehmen» geht er zurück ins Lager. Beides kommt ins Protokoll.
 - **Transportplanung** (Knopf «Transport», alle Rollen): zeigt alles, was noch nicht ausgeliefert ist und
   bereit ist oder in den nächsten 14 Tagen geliefert werden muss, nach Tag gruppiert, mit Adresse, Kontakt und
@@ -119,6 +124,13 @@ Verworfene Zeiten lassen sich nicht korrigieren.
   melden. Die Fahrten eines Tages sind nummeriert (1, 2, 3 …); mit ▲ und ▼ ändert man die Reihenfolge, sie wird
   gespeichert und kommt ins Protokoll. Die Buchhaltung sieht den Plan nur an (keine Knöpfe).
   «Drucken» gibt eine Tourenliste ohne Knöpfe in dieser Reihenfolge aus.
+- **Offerten** (Knopf «Offerten»; Admin und Büro schreiben, Buchhaltung sieht sie an): «Neue Offerte», Kunde
+  wählen (Adresse und Kontakt werden übernommen), Betreff, Positionen mit Beschreibung, Menge, Einheit und Preis.
+  Rabatt und MWST (Standard 8.1 %) lassen sich anpassen; das Total wird auf 5 Rappen gerundet. Die Nummer wird
+  fortlaufend vergeben. «Drucken / PDF» gibt die Offerte als Brief aus, oben bleibt Platz für das Firmen-Briefpapier.
+  «Auftrag daraus erstellen» öffnet einen neuen Auftrag mit Kunde, Adresse, Kontakt und Offertennummer;
+  nach dem Speichern steht die Offerte auf «Angenommen» mit der Auftragsnummer. Alles kommt ins Protokoll.
+- **Hell / Dunkel:** Oben rechts der kleine Schalter. Die Wahl gilt für dieses Gerät.
 - Nach der letzten Station öffnet sich die Lager-Seite. Ohne Angabe bleibt der Auftrag bei den laufenden («Lagerort fehlt»).
 - Zeiterfassung pro Auftrag als Excel: beim Auftrag oder unter «Zeiten» (Admin und Buchhaltung).
 
@@ -142,7 +154,7 @@ Backups enthalten Kundendaten und Passwort-Prüfwerte: nur geschützt ablegen.
 
 ## 6. Protokoll
 Jede Anmeldung und Änderung wird mit Zeit und Login festgehalten und lässt sich in der App nicht
-ändern. Wer Zugriff auf den Server selbst hat, kann die Datenbankdatei trotzdem verändern.
+ändern. Ansehen und herunterladen kann es nur der Admin. Wer Zugriff auf den Server selbst hat, kann die Datenbankdatei trotzdem verändern.
 
 ## Vor dem echten Einsatz
 - Jemand mit IT-Kenntnissen soll Installation, Firewall, Updates und Backups prüfen.

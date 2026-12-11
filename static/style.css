@@ -91,18 +91,18 @@ h3.group{font-family:var(--head);font-size:21px;margin:8px 0 0;border-bottom:2px
 .choice>b{min-width:110px}
 .inline-choice{display:flex;gap:4px 16px;flex-wrap:wrap}
 .inline-choice label.check{font-size:15px;min-height:36px}
-.pos>.inline-input{flex:0 1 230px;min-width:0}
+.pos>.inline-input{flex:0 1 270px;min-width:0}
 .pos>label.check{flex:0 1 210px}
 .pos>input.nr{margin-left:auto}
 .facts{display:flex;flex-wrap:wrap;gap:6px 24px}
 .delivered{color:var(--done);font-weight:600}
 h3.late{color:var(--late)}
-dialog.transport{width:min(900px,96vw)}
+dialog.transport,dialog.offers{width:min(900px,96vw)}
 .printonly{display:none}
 @media print{
   body>main,dialog::backdrop{display:none!important}
-  dialog.transport{position:static;width:auto;max-height:none;overflow:visible;border:0;padding:0}
-  dialog.transport .dhead button,.noprint{display:none!important}
+  dialog.transport,dialog.offers{position:static;width:auto;max-height:none;overflow:visible;border:0;padding:0;background:#fff;color:#000}
+  dialog.transport .dhead button,dialog.offers .dhead,.noprint{display:none!important}
   .printonly{display:block}
   .tour{break-inside:avoid-page}
   .entry{break-inside:avoid}
@@ -110,3 +110,27 @@ dialog.transport{width:min(900px,96vw)}
 .stop{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:var(--accent);color:var(--on-accent);font-weight:700;flex:0 0 auto}
 .arrows{display:flex;gap:4px}
 .arrows button{min-height:36px;padding:2px 12px}
+#theme{min-height:32px;padding:4px 10px;font-size:14px}
+tr.click{cursor:pointer}
+tr.click:hover td{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+td.num,th.num,input.num{text-align:right;font-variant-numeric:tabular-nums}
+table.lines td{vertical-align:top}
+table.lines textarea{width:100%;min-width:220px}
+table.lines input.num{width:90px}
+table.lines input.unit{width:70px}
+.totals{display:flex;flex-direction:column;gap:2px;min-width:260px}
+.totals>div{display:flex;justify-content:space-between;gap:24px}
+.totals .total{font-weight:700;border-top:1px solid var(--line);padding-top:4px;font-size:18px}
+.paper{font-size:11pt;line-height:1.4}
+.paper .letterhead{height:40mm}
+.paper .to{margin:0 0 12mm 95mm;min-height:25mm}
+.paper table{width:100%;border-collapse:collapse;margin:10px 0}
+.paper th,.paper td{border-bottom:1px solid #999;padding:4px 6px;text-align:left;vertical-align:top}
+.paper .totals{margin-left:auto;width:70mm}
+@media print{.paper.printonly{display:block}.paper,.paper *{color:#000!important}}
+.paper{width:100%}
+.paper td.num,.paper th:nth-child(n+3){text-align:right}
+.paper th:nth-child(4),.paper td:nth-child(4){text-align:left}
+dialog.offers label textarea{width:100%;color:var(--fg)}
+dialog.offers label{flex:1 1 auto}
+dialog.offers .stack>.grid,dialog.offers .stack>label,dialog.offers .stack>.stack,dialog.offers .stack>.row{align-self:stretch}

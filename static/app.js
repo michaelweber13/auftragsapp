@@ -2,16 +2,22 @@ const BASE = location.origin + "/";
 // Array order is the standard route.
 const STATIONS = [["lasern","Lasern"],["kanten","Kanten"],["schweissen","Schweissen"],["entgraten","Entgraten"],["zusammenbauen","Zusammenbauen"],["grundieren","Grundieren"],["verzinken","Verzinken"],["bohren","Bohren/Senken"],["gewinde","Gewindeschneiden"],["scheren","Scheren"],["trowalisieren","Trowalisieren"],["walzen","Walzen"],["saegen","Sägen"]];
 // Station name as shown for one order, e.g. "Entgraten (Weber)".
-const OPTIONS = {entgraten:["entgraten_art",["Weber","Von Hand"]], walzen:["walzen_art",["Gross","Klein"]]};
+// Choices per station (one of them), free text per station, and which choices must be made.
+const OPTIONS = {kanten:["kanten_art",["K40","K250","K320","K1000"]], schweissen:["schweissen_art",["Laser"]], entgraten:["entgraten_art",["Weber","Von Hand"]], walzen:["walzen_art",["Gross","Klein"]]};
+const TEXTS = {grundieren:["grundieren_farbe","Farbe"], verzinken:["verzinkerei_offerte","Angebotsnummer Verzinkerei"]};
+const REQUIRED = ["entgraten","walzen"];
 const stationLabel = (o,k) => NAME[k] + (OPTIONS[k] && o[OPTIONS[k][0]] ? ` (${o[OPTIONS[k][0]]})` : "");
 const NAME = Object.fromEntries(STATIONS);
 const $ = id => document.getElementById(id);
 const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null && k !== false)); return e; };
 const store = { get(k){ try { return localStorage.getItem(k) || ""; } catch { return ""; } }, set(k,v){ try { localStorage.setItem(k,v); } catch {} } };
 
-let db = null, downloads = null, orders = [], state = "load", view = "list", currentId = null, confirmDel = false, draft = null, query = "", scope = "offen";
-// Accounting starts with the finished orders (set by server-client.js after signing in).
-window.setScope = s => { scope = s; };
+let db = null, downloads = null, orders = [], state = "load", view = "list", currentId = null, confirmDel = false, draft = null, query = "", scope = "offen", prefill = null;
+// Accounting starts with the finished orders (set by server-client.js after signing in); «Archiv» at the top too.
+window.setScope = s => { scope = s; if ($("bereich")) $("bereich").value = s; };
+window.showArchive = () => { window.setScope("archiv"); go("list"); };
+// A new order filled in from an offer.
+window.newOrderFrom = p => { prefill = p; go("new"); };
 const lastScan = {};
 
 $("station").append(el("option",{value:"",textContent:"Alle Stationen"}), ...STATIONS.map(([k,n]) => el("option",{value:k,textContent:n})));
@@ -149,13 +155,20 @@ function routeEditor(list, details){
   box.style.cssText = "display:flex;flex-direction:column;gap:6px";
   const std = STATIONS.map(([k]) => k), checks = {}, nums = {}, extras = {};
   if (details) {
-    for (const [k,[key,choices]] of Object.entries(OPTIONS))
-      extras[k] = el("span",{className:"inline-choice",id:"opt-"+k}, ...choices.map(c => el("label",{className:"check"}, el("input",{type:"radio",name:key,value:c,checked:details[key] === c}), c)));
-    extras.verzinken = el("input",{name:"verzinkerei_offerte",id:"f-verzinkerei_offerte",className:"inline-input",maxLength:100,value:details.verzinkerei_offerte || "",placeholder:"Angebotsnummer Verzinkerei",ariaLabel:"Angebotsnummer Verzinkerei"});
+    // Always visible, square boxes; only one can be ticked. Choosing something also ticks the station.
+    const pick = k => { if (!list.includes(k)) { add(k); refresh(); } };
+    for (const [k,[key,choices]] of Object.entries(OPTIONS)) {
+      const boxes = choices.map(c => el("input",{type:"checkbox",name:key,value:c,checked:details[key] === c,
+        onchange:e => { if (e.target.checked) { boxes.forEach(b => { if (b !== e.target) b.checked = false; }); pick(k); } }}));
+      extras[k] = el("span",{className:"inline-choice",id:"opt-"+k}, ...boxes.map((b,i) => el("label",{className:"check"}, b, choices[i])));
+    }
+    for (const [k,[key,label]] of Object.entries(TEXTS))
+      extras[k] = el("input",{name:key,id:"f-"+key,className:"inline-input",maxLength:100,value:details[key] || "",placeholder:label,ariaLabel:label,
+        oninput:e => { if (e.target.value.trim()) pick(k); }});
   }
   const preview = el("div",{id:"ablauf",className:"muted"});
   function refresh(){
-    for (const k of std) { const i = list.indexOf(k); checks[k].checked = i >= 0; nums[k].value = i >= 0 ? i + 1 : ""; if (extras[k]) extras[k].hidden = i < 0; }
+    for (const k of std) { const i = list.indexOf(k); checks[k].checked = i >= 0; nums[k].value = i >= 0 ? i + 1 : ""; }
     preview.textContent = list.length ? "Ablauf: " + list.map(k => NAME[k]).join(" → ") : "Noch keine Station gewählt.";
   }
   // A newly ticked station goes before the first chosen one that comes later in the standard route.
@@ -187,14 +200,15 @@ function routeEditor(list, details){
 // Without an order the form creates a new one, with an order it edits that one.
 function renderForm(v, old){
   const picked = old ? [...route(old)] : [];
-  const field = (name,label,type,req) => el("label",{}, label, el("input",{name,type,required:!!req,id:"f-"+name, value:old?.[name] || "", ...(type === "number" ? {min:1} : {})}));
+  const val = old || prefill, offer = !old && prefill?.offerId; prefill = null;
+  const field = (name,label,type,req) => el("label",{}, label, el("input",{name,type,required:!!req,id:"f-"+name, value:val?.[name] || "", ...(type === "number" ? {min:1} : {})}));
   const form = el("form",{id:"newform",className:"panel"},
     el("h2",{textContent: old ? `Auftrag ${old.nr} bearbeiten` : "Neuer Auftrag"}),
-    !old && el("span",{className:"muted",textContent:"Die Auftragsnummer wird beim Speichern automatisch vergeben."}),
-    el("div",{className:"grid"}, field("offerte","Offertennummer","text"), customerField(old), field("beschrieb","Beschrieb","text"), field("menge","Stückzahl","number"), field("lasertermin","Lasertermin","date"), field("termin","Liefertermin","date")),
+    !old && el("span",{className:"muted",textContent:"Die Auftragsnummer wird beim Speichern automatisch vergeben." + (offer ? ` Angaben aus Offerte ${val.offerte} übernommen.` : "")}),
+    el("div",{className:"grid"}, field("offerte","Offertennummer","text"), customerField(val), field("beschrieb","Beschrieb","text"), field("menge","Stückzahl","number"), field("lasertermin","Lasertermin","date"), field("termin","Liefertermin","date")),
     el("div",{className:"grid"},
-      el("label",{}, "Lieferadresse", el("textarea",{name:"adresse",id:"f-adresse",rows:3,maxLength:300,value:old?.adresse || "",placeholder:"Strasse, PLZ Ort"})),
-      contactField(old)),
+      el("label",{}, "Lieferadresse", el("textarea",{name:"adresse",id:"f-adresse",rows:3,maxLength:300,value:val?.adresse || "",placeholder:"Strasse, PLZ Ort"})),
+      contactField(val)),
     el("label",{className:"check"}, el("input",{type:"checkbox",name:"express",id:"f-express",checked:!!old?.express}), "Express"),
     old && el("b",{textContent:"Stationen"}),
     !old && el("label",{}, "Notiz", el("textarea",{name:"notiz",id:"f-notiz",rows:2,maxLength:1000,placeholder:"Bleibt beim Auftrag sichtbar, bis er fertig ist"})),
@@ -205,12 +219,11 @@ function renderForm(v, old){
     const f = new FormData(form), r = [...picked];
     if (!db) return say("Speichern ist hier nicht möglich.");
     if (!r.length) return say("Wähle mindestens eine Station.");
-    for (const [k,[key,choices]] of Object.entries(OPTIONS))
-      if (r.includes(k) && !f.get(key)) return say(`Beim ${NAME[k]} bitte «${choices.join("» oder «")}» ankreuzen.`);
+    for (const k of REQUIRED)
+      if (r.includes(k) && !f.get(OPTIONS[k][0])) return say(`Beim ${NAME[k]} bitte «${OPTIONS[k][1].join("» oder «")}» ankreuzen.`);
     const get = k => String(f.get(k) || "").trim();
     const fields = {offerte:get("offerte"),express:f.has("express"),kunde:get("kunde"),beschrieb:get("beschrieb"),menge:get("menge"),termin:get("termin"),lasertermin:get("lasertermin"),adresse:get("adresse"),telefon:get("telefon"),
-      verzinkerei_offerte: r.includes("verzinken") ? get("verzinkerei_offerte") : old?.verzinkerei_offerte || "",
-      ...Object.fromEntries(Object.entries(OPTIONS).map(([k,[key]]) => [key, r.includes(k) ? get(key) : ""]))};
+      ...Object.fromEntries([...Object.entries(OPTIONS), ...Object.entries(TEXTS)].map(([k,[key]]) => [key, r.includes(k) ? get(key) : ""]))};
     const id = old ? old.id : "a-" + Math.random().toString(36).slice(2,10).padEnd(8,"0");
     const ref = db.collection("auftraege").doc(id);
     const btn = e.submitter; btn.disabled = true;
@@ -223,7 +236,9 @@ function renderForm(v, old){
         go("order",id); say(reprint ? "Gespeichert. Bitte die Etikette neu drucken." : "Gespeichert");
       } else {
         const data = {...fields,route:r,st:{},erstellt:Date.now(),notiz:get("notiz")};
-        await ref.set(data); go("order",id);
+        await ref.set(data);
+        if (offer) window.offerTaken?.(offer, orders.find(x => x.id === id)?.nr);
+        go("order",id);
       }
     }
     catch { btn.disabled = false; say("Nicht gespeichert. Prüfe Verbindung und Schreibrecht."); }
@@ -305,7 +320,8 @@ function renderOrder(v){
     (o.transport?.datum || o.transport?.bemerkung) && el("div",{textContent:"Transport geplant: " + [fmtDate(o.transport.datum), o.transport.bemerkung].filter(Boolean).join(" · ")}),
     o.ausgeliefert && el("div",{className:"delivered",textContent:`Ausgeliefert ${fmtTime(o.ausgeliefert.zeit)} · ${o.ausgeliefert.wer}`}),
     o.lasertermin && el("div",{textContent:"Lasertermin: " + fmtDate(o.lasertermin)}),
-    ...Object.entries(OPTIONS).filter(([k]) => route(o).includes(k)).map(([k,[key]]) => el("div",{textContent:`${NAME[k]}: ${o[key] || "noch nicht festgelegt"}`})),
+    ...route(o).filter(k => OPTIONS[k] && (o[OPTIONS[k][0]] || REQUIRED.includes(k) || k === "kanten")).map(k => el("div",{textContent:`${NAME[k]}: ${o[OPTIONS[k][0]] || "noch nicht festgelegt"}`})),
+    route(o).includes("grundieren") && el("div",{textContent:"Farbe Grundieren: " + (o.grundieren_farbe || "noch nicht festgelegt")}),
     ...route(o).filter(k => MATERIAL.includes(k) && (o.material?.[k] || stepState(o,k) === 2)).map(k => el("div",{className:"row"},
       el("span",{className:"grow",textContent:`Material ${NAME[k]}: ${materialText(o.material?.[k]) || "noch nicht erfasst"}`}),
       mayBook(k) && window.askMaterial && el("button",{type:"button",textContent:"Material ändern",onclick:() => window.askMaterial(o,k)}))),

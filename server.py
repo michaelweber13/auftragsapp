@@ -31,7 +31,9 @@ STATIONS = ["lasern", "kanten", "schweissen", "entgraten", "zusammenbauen", "gru
 ROLES = ["admin", "buero", "werkstatt", "buchhaltung"]
 STATION_NAMES = dict(zip(STATIONS, ["Lasern", "Kanten", "Schweissen", "Entgraten", "Zusammenbauen", "Grundieren", "Verzinken", "Bohren/Senken",
                                      "Gewindeschneiden", "Scheren", "Trowalisieren", "Walzen", "Sägen"]))
-STATION_OPTIONS = {"entgraten": ("entgraten_art", ["Weber", "Von Hand"]), "walzen": ("walzen_art", ["Gross", "Klein"])}   # chosen per order
+STATION_OPTIONS = {"kanten": ("kanten_art", ["K40", "K250", "K320", "K1000"]), "schweissen": ("schweissen_art", ["Laser"]),
+                   "entgraten": ("entgraten_art", ["Weber", "Von Hand"]), "walzen": ("walzen_art", ["Gross", "Klein"])}   # chosen per order
+STATION_TEXTS = {"grundieren": ("grundieren_farbe", "Farbe Grundieren"), "verzinken": ("verzinkerei_offerte", "Angebot Verzinkerei")}   # free text per order
 SCANMODES = ["", "1", "2"]
 STORE_PLACES = ["Halle 1", "Halle 2", "Kleinteile H1", "Kleinteile H2", "Draussen"]
 PACKAGING = ["Paletten", "Palette klein", "Verschlag", "Schachtel", "Lose", "Auf Holz"]
@@ -50,7 +52,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-11.5"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-11.6"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
@@ -100,6 +102,7 @@ def init_db():
           adresse TEXT NOT NULL DEFAULT '', telefon TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS times(id INTEGER PRIMARY KEY, order_id TEXT NOT NULL, station TEXT NOT NULL, name TEXT NOT NULL,
           start REAL NOT NULL, stop REAL, void INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS offers(id INTEGER PRIMARY KEY, nr INTEGER NOT NULL UNIQUE, data TEXT NOT NULL);
         """)
         migrate(con)
 
@@ -319,13 +322,66 @@ def clean_fields(body):
             if body[key] not in choices + [""]:
                 raise Fail(400, f"{STATION_NAMES[station]}: {' oder '.join(choices)} wählen.")
             out[key] = body[key]
-    if "verzinkerei_offerte" in body:
-        if not isinstance(body["verzinkerei_offerte"], str) or len(body["verzinkerei_offerte"].strip()) > 100:
-            raise Fail(400, "Angebotsnummer Verzinkerei: höchstens 100 Zeichen.")
-        out["verzinkerei_offerte"] = body["verzinkerei_offerte"].strip()
+    for key, label in STATION_TEXTS.values():
+        if key in body:
+            if not isinstance(body[key], str) or len(body[key].strip()) > 100:
+                raise Fail(400, f"{label}: höchstens 100 Zeichen.")
+            out[key] = body[key].strip()
     if "kunde" in out and not out["kunde"]:
         raise Fail(400, "Der Kunde ist Pflicht.")
     return out
+
+
+OFFER_STATUS = ["offen", "angenommen", "abgelehnt"]
+
+
+def clean_offer(body):
+    """An offer as typed in the offer window: customer, items with quantity and price, VAT."""
+    def text(k, limit):
+        v = body.get(k, "")
+        if not isinstance(v, str) or len(v) > limit:
+            raise Fail(400, "Ein Feld der Offerte ist ungültig oder zu lang.")
+        return v.strip()
+    def number(v, low=0.0, high=1e9):
+        try:
+            v = float(str(v).replace("'", "").replace(",", ".") or 0)
+        except ValueError:
+            raise Fail(400, "Menge und Preis müssen Zahlen sein.")
+        if not (low <= v <= high):
+            raise Fail(400, "Eine Zahl der Offerte ist ausserhalb des erlaubten Bereichs.")
+        return round(v, 4)
+    out = {k: text(k, n) for k, n in (("kunde", 300), ("adresse", 300), ("kontakt", 300), ("betreff", 300), ("einleitung", 3000),
+                                       ("schluss", 3000), ("datum", 10), ("gueltig", 10), ("auftrag", 20))}
+    if not out["kunde"]:
+        raise Fail(400, "Der Kunde ist Pflicht.")
+    for k in ("datum", "gueltig"):
+        if out[k] and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", out[k]):
+            raise Fail(400, "Ungültiges Datum.")
+    items = body.get("positionen", [])
+    if not isinstance(items, list) or len(items) > 200:
+        raise Fail(400, "Zu viele Positionen.")
+    out["positionen"] = []
+    for it in items:
+        if not isinstance(it, dict):
+            raise Fail(400, "Ungültige Position.")
+        words, unit = it.get("text", ""), it.get("einheit", "")
+        if not isinstance(words, str) or not isinstance(unit, str) or len(words) > 2000 or len(unit) > 20:
+            raise Fail(400, "Eine Position ist zu lang.")
+        line = {"text": words.strip(), "einheit": unit.strip(), "menge": number(it.get("menge", 0)), "preis": number(it.get("preis", 0), -1e9)}
+        if line["text"] or line["preis"]:
+            out["positionen"].append(line)
+    out["rabatt"], out["mwst"] = number(body.get("rabatt", 0), 0, 100), number(body.get("mwst", 8.1), 0, 100)
+    if body.get("status", "offen") not in OFFER_STATUS:
+        raise Fail(400, "Ungültiger Status.")
+    out["status"] = body.get("status", "offen")
+    return out
+
+
+def offer_total(o):
+    """Net, VAT and total in CHF, the total rounded to 5 Rappen."""
+    net = sum(p["menge"] * p["preis"] for p in o["positionen"]) * (1 - o["rabatt"] / 100)
+    vat = net * o["mwst"] / 100
+    return round(net, 2), round(vat, 2), round(round((net + vat) * 20) / 20, 2)
 
 
 def contact_text(c):
@@ -511,8 +567,9 @@ def order_workbook(con, oid, data):
         rows.append([(label, 5), (value or "", 3)])
     for k, value in (data.get("material") or {}).items():
         rows.append([(f"Material {STATION_NAMES.get(k, k)}", 5), (material_text(value), 3)])
-    if data.get("verzinkerei_offerte"):
-        rows.append([("Angebot Verzinkerei", 5), (data["verzinkerei_offerte"], 3)])
+    for key, label in STATION_TEXTS.values():
+        if data.get(key):
+            rows.append([(label, 5), (data[key], 3)])
     rows += [[], [(h, 2) for h in ("Station", "Mitarbeiter", "Minuten", "Zeit (h:mm)", "Status")]]
     first = len(rows) + 1
     stations = data["route"] + [k for k in STATIONS if k not in data["route"] and any(e["station"] == k and not e["void"] for e in entries)]
@@ -946,6 +1003,38 @@ class Handler(BaseHTTPRequestHandler):
             log(con, login, "Transportreihenfolge geändert", ", ".join(numbers))
             return 200, {"ok": True}
 
+        if path.startswith("/api/offers"):
+            # Offers: office writes them, accounting may look at them.
+            if user["role"] not in ("admin", "buero", "buchhaltung"):
+                raise Fail(403, "Offerten sehen nur Büro, Buchhaltung und Admin.")
+            if method != "GET":
+                need_office()
+            if path == "/api/offers" and method == "GET":
+                return 200, [{"id": r["id"], "nr": r["nr"], **json.loads(r["data"])} for r in con.execute("SELECT * FROM offers ORDER BY nr DESC")]
+            m = re.fullmatch(r"/api/offers(?:/(\d+))?", path)
+            if m and method in ("POST", "PATCH") and bool(m.group(1)) == (method == "PATCH"):
+                data = clean_offer(body)
+                if method == "POST":
+                    nr = con.execute("SELECT COALESCE(MAX(nr),0)+1 FROM offers").fetchone()[0]
+                    data |= {"erstellt": time.time(), "von": user["name"]}
+                    cur = con.execute("INSERT INTO offers(nr,data) VALUES(?,?)", (nr, json.dumps(data, ensure_ascii=False)))
+                    log(con, login, "Offerte erstellt", f"Offerte {nr}", {"kunde": data["kunde"], "total": offer_total(data)[2]})
+                    save_customer(con, login, data["kunde"], data["adresse"] or None, data["kontakt"])
+                    return 200, {"ok": True, "id": cur.lastrowid, "nr": nr}
+                row = con.execute("SELECT * FROM offers WHERE id=?", (int(m.group(1)),)).fetchone()
+                if not row:
+                    raise Fail(404, "Offerte nicht gefunden.")
+                old = json.loads(row["data"])
+                data = {k: v for k, v in old.items() if k not in data} | data
+                diff = {k: {"vorher": old.get(k), "nachher": v} for k, v in data.items() if old.get(k) != v}
+                con.execute("UPDATE offers SET data=? WHERE id=?", (json.dumps(data, ensure_ascii=False), row["id"]))
+                if diff:
+                    log(con, login, "Offerte geändert", f"Offerte {row['nr']}", diff)
+                if {"kunde", "adresse", "kontakt"} & diff.keys():
+                    save_customer(con, login, data["kunde"], data["adresse"] or None, data["kontakt"])
+                return 200, {"ok": True, "id": row["id"], "nr": row["nr"]}
+            raise Fail(404, "Unbekannte Adresse.")
+
         if path in ("/api/times", "/api/times.csv") and method == "GET":
             if user["role"] not in ("admin", "buchhaltung"):
                 raise Fail(403, "Zeiten sieht nur die Buchhaltung.")
@@ -990,6 +1079,8 @@ class Handler(BaseHTTPRequestHandler):
             fields = clean_fields({k: body[k] for k in ("adresse",) if k in body})
             save_customer(con, login, row["name"], fields.get("adresse"), kontakte=clean_contacts(body["kontakte"]) if "kontakte" in body else None)
             return 200, {"ok": True}
+        if path.startswith("/api/log") and user["role"] != "admin":
+            raise Fail(403, "Das Protokoll sieht nur der Admin.")
         if path == "/api/log" and method == "GET":
             rows = con.execute("SELECT ts,login,action,target,detail FROM log ORDER BY id DESC LIMIT 300")
             return 200, [dict(r) for r in rows]
