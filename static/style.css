@@ -89,3 +89,8 @@ h3.group{font-family:var(--head);font-size:21px;margin:8px 0 0;border-bottom:2px
 @media (max-width:640px){.contact{grid-template-columns:1fr 1fr auto}}
 .choice{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;border:1px solid var(--line);border-radius:4px;padding:6px 12px}
 .choice>b{min-width:110px}
+.inline-choice{display:flex;gap:4px 16px;flex-wrap:wrap}
+.inline-choice label.check{font-size:15px;min-height:36px}
+.pos>.inline-input{flex:0 1 230px;min-width:0}
+.pos>label.check{flex:0 1 210px}
+.pos>input.nr{margin-left:auto}

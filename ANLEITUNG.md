@@ -98,12 +98,12 @@ Verworfene Zeiten lassen sich nicht korrigieren.
 - **Notizen:** Beim Erfassen kann eine erste Notiz mitgegeben werden. Danach kann jede Person beim Auftrag mit
   «Notiz hinzufügen» weitere anfügen. Notizen bleiben mit Zeit und Name beim Auftrag stehen, auch wenn er fertig ist,
   und lassen sich nicht löschen. Die neueste steht auch in der Auftragsliste und alle stehen im Stunden-Excel.
-- **Verzinken:** Ist Verzinken angekreuzt, erscheint beim Erfassen das Feld «Angebotsnummer Verzinkerei».
+- **Verzinken:** Ist Verzinken angekreuzt, erscheint direkt daneben das Feld «Angebotsnummer Verzinkerei».
   Sie lässt sich auch später beim Auftrag eingeben oder ändern.
   Sie ist über die Suche auffindbar und steht im Stunden-Excel.
 - Stationen: Lasern, Kanten, Schweissen, Entgraten, Zusammenbauen, Grundieren, Verzinken, Bohren/Senken,
   Gewindeschneiden, Scheren, Trowalisieren, Walzen, Sägen. Für die Reihenfolge ab 10 die zweistellige Zahl eintippen.
-- **Entgraten und Walzen:** Ist Entgraten angekreuzt, muss «Weber» oder «Von Hand» angekreuzt werden, bei Walzen
+- **Entgraten und Walzen:** Ist Entgraten angekreuzt, muss direkt daneben «Weber» oder «Von Hand» angekreuzt werden, bei Walzen
   «Gross» oder «Klein». Das steht danach bei der Station, z. B. «Entgraten (Weber)» oder «Walzen (Gross)».
 - **Lasertermin:** Beim Erfassen angeben. Er steht in der Liste, bis Lasern fertig ist, und wird rot, wenn er vorbei ist.
 - Was beim Scannen passiert, stellt der Admin pro Benutzer unter «Benutzer» ein (auch für sich selbst).

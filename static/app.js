@@ -142,13 +142,19 @@ function drawResults(){
 }
 
 // "list" is the route itself: its order gives the numbers.
-function routeEditor(list){
+// With "details" (the order form) some stations get their own choice right beside them.
+function routeEditor(list, details){
   const box = el("div",{id:"routeedit"});
   box.style.cssText = "display:flex;flex-direction:column;gap:6px";
-  const std = STATIONS.map(([k]) => k), checks = {}, nums = {};
+  const std = STATIONS.map(([k]) => k), checks = {}, nums = {}, extras = {};
+  if (details) {
+    for (const [k,[key,choices]] of Object.entries(OPTIONS))
+      extras[k] = el("span",{className:"inline-choice",id:"opt-"+k}, ...choices.map(c => el("label",{className:"check"}, el("input",{type:"radio",name:key,value:c,checked:details[key] === c}), c)));
+    extras.verzinken = el("input",{name:"verzinkerei_offerte",id:"f-verzinkerei_offerte",className:"inline-input",maxLength:100,value:details.verzinkerei_offerte || "",placeholder:"Angebotsnummer Verzinkerei",ariaLabel:"Angebotsnummer Verzinkerei"});
+  }
   const preview = el("div",{id:"ablauf",className:"muted"});
   function refresh(){
-    for (const k of std) { const i = list.indexOf(k); checks[k].checked = i >= 0; nums[k].value = i >= 0 ? i + 1 : ""; }
+    for (const k of std) { const i = list.indexOf(k); checks[k].checked = i >= 0; nums[k].value = i >= 0 ? i + 1 : ""; if (extras[k]) extras[k].hidden = i < 0; }
     preview.textContent = list.length ? "Ablauf: " + list.map(k => NAME[k]).join(" → ") : "Noch keine Station gewählt.";
   }
   // A newly ticked station goes before the first chosen one that comes later in the standard route.
@@ -171,7 +177,7 @@ function routeEditor(list){
         onkeydown:e => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } },
         onblur:e => { if (e.target.value !== String(list.indexOf(k) + 1)) move(e.target, true); refresh(); },
         oninput:e => move(e.target, false)});
-      return el("div",{className:"pos"}, el("label",{className:"check"}, checks[k], n), nums[k]);
+      return el("div",{className:"pos"}, el("label",{className:"check"}, checks[k], n), extras[k], nums[k]);
     }), preview);
   refresh();
   return box;
@@ -191,16 +197,8 @@ function renderForm(v, old){
     el("label",{className:"check"}, el("input",{type:"checkbox",name:"express",id:"f-express",checked:!!old?.express}), "Express"),
     old && el("b",{textContent:"Stationen"}),
     !old && el("label",{}, "Notiz", el("textarea",{name:"notiz",id:"f-notiz",rows:2,maxLength:1000,placeholder:"Bleibt beim Auftrag sichtbar, bis er fertig ist"})),
-    routeEditor(picked),
-    // Details that only appear when their station is ticked.
-    ...Object.entries(OPTIONS).map(([k,[key,choices]]) => el("div",{className:"choice",id:"opt-"+k,hidden:!picked.includes(k)},
-      el("b",{textContent:NAME[k]}),
-      ...choices.map(c => el("label",{className:"check"}, el("input",{type:"radio",name:key,value:c,checked:old?.[key] === c}), c)))),
-    el("label",{id:"opt-verzinken",hidden:!picked.includes("verzinken")}, "Angebotsnummer Verzinkerei",
-      el("input",{name:"verzinkerei_offerte",id:"f-verzinkerei_offerte",maxLength:100,value:old?.verzinkerei_offerte || ""})),
+    routeEditor(picked, old || {}),
     el("div",{className:"row"}, el("button",{className:"primary",textContent: old ? "Änderungen speichern" : "Auftrag speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => old ? go("order",old.id) : go("list")})));
-  // The Weber/by hand choice only appears when Entgraten is part of the route.
-  form.addEventListener("change", () => { for (const k of [...Object.keys(OPTIONS), "verzinken"]) $("opt-"+k).hidden = !picked.includes(k); });
   form.onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(form), r = [...picked];
