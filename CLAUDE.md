@@ -58,5 +58,8 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 - Testanleitung: https://claude.ai/artifact/65T4TF1pCxfGUspkN66kcU
 
 ## Offen
+- Nächstes Mal bauen (von Michael gewünscht, noch nicht umgesetzt):
+  - Lagerort-Vorschlag: wird der Auftrag mit Kanten oder Lasern als letzter Station fertig, Standard «Halle 2», sonst «Halle 1»
+  - Beim Erfassen eines Auftrags wählen: «Liefern» oder «Abholung»
 - Heimnetz-Modus mit echtem Handy testen (Foto-Scan)
 - Vor echtem Firmeneinsatz: HTTPS einrichten, Prüfung durch IT
