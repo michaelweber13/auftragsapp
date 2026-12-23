@@ -58,7 +58,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-23.3"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-23.4"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]

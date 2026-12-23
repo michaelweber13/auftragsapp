@@ -9,27 +9,39 @@
 <link rel="apple-touch-icon" href="/icon-192.png">
 <meta name="theme-color" content="#1d5c8f">
 </head>
-<body>
-<main>
-  <div class="row"><h1 class="grow">Auftragstracker</h1><span id="who" class="muted"></span></div>
-  <nav class="row" id="menu"></nav>
-  <div id="msg" role="status" hidden></div>
-  <div class="panel">
-    <div class="row">
-      <label class="grow">Station dieses Geräts<select id="station"></select></label>
-      <input id="wer" hidden>
-      <label class="grow">Beim Scannen<select id="auto"><option value="">Nur Auftrag öffnen</option><option value="1">1 Scan = Fertig</option><option value="2">1. Scan Start, 2. Scan Fertig</option></select></label>
-    </div>
-    <div class="row">
-      <label class="btn" for="foto" style="flex-direction:row;color:var(--on-accent);background:var(--accent);border-color:var(--accent);font-size:16px">QR-Code fotografieren</label>
-      <button type="button" id="kamera">Mit Kamera scannen</button>
-      <input id="foto" type="file" accept="image/*" capture="environment" hidden>
-      <form id="scanform" class="row grow"><input id="scan" class="grow" placeholder="Handscanner oder Auftragsnummer" aria-label="Handscanner oder Auftragsnummer"><button>Öffnen</button></form>
-    </div>
-  </div>
-  <div id="result" role="alert" hidden></div>
-  <div id="view"></div>
-</main>
+<body data-view="list">
+<div class="app">
+  <aside class="side">
+    <div class="logo">Auftragstracker</div>
+    <nav id="menu" aria-label="Menü"></nav>
+    <div class="user"><div id="who"></div><div id="account"></div></div>
+  </aside>
+  <main>
+    <header id="listhead">
+      <h1 id="listtitle">Aufträge</h1>
+      <label class="search"><span data-icon="search"></span><input type="search" id="suche" autocomplete="off" placeholder="Suchen oder scannen: Nummer, Kunde, Termin" aria-label="Aufträge suchen oder Code scannen"></label>
+      <button type="button" id="kamera" data-icon="scan">QR-Code scannen</button>
+      <button type="button" id="neu" class="primary office" data-icon="plus" aria-label="Neuer Auftrag"><span>Neuer Auftrag</span></button>
+      <nav id="tabs" aria-label="Welche Aufträge"></nav>
+      <div id="stationbox"><select id="station" aria-label="Station dieses Geräts"></select></div>
+    </header>
+    <div id="result" role="alert" hidden></div>
+    <div id="view"></div>
+  </main>
+  <nav id="bottom" aria-label="Schnellzugriff">
+    <button type="button" id="liste" data-icon="list" data-nav="auftraege">Aufträge</button>
+    <button type="button" id="kamera2" class="primary" data-icon="scan">Scannen</button>
+    <button type="button" id="mehr" data-icon="list">Mehr</button>
+  </nav>
+</div>
+<div id="msg" role="status" hidden></div>
+<div hidden>
+  <input id="wer">
+  <label>Beim Scannen<select id="auto"><option value="">Nur Auftrag öffnen</option><option value="1">1 Scan = Fertig</option><option value="2">1. Scan Start, 2. Scan Fertig</option></select></label>
+</div>
+<!-- Out of sight: takes the input of a hand scanner on pages without the search field. -->
+<form id="scanform" class="offscreen"><input id="scan" tabindex="-1" autocomplete="off" aria-label="Handscanner"></form>
+<input id="foto" class="offscreen" type="file" accept="image/*" capture="environment" tabindex="-1" aria-label="QR-Code fotografieren">
 <script src="/qr.js"></script>
 <script src="/jsQR.js"></script>
 <script src="/server-client.js"></script>
