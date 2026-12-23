@@ -522,6 +522,7 @@ function renderOrder(v){
   const has = k => route(o).includes(k), mine = $("station").value, btn = window.orderButtons?.(o) || {};
   v.append(el("div",{className:"row"}, back, el("span",{className:"grow"}),
       window.printLabel && el("button",{type:"button",title:"Etikett drucken",onclick:() => window.printLabel(o)}, icon("print"), el("span",{className:"wideonly",textContent:"Etikett drucken"})),
+      btn.confirm,
       el("button",{type:"button",className:"office",textContent:"Bearbeiten",onclick:() => go("edit",o.id)})),
     el("div",{className:"title"}, el("div",{}, el("h1",{}, `${o.nr} · ${o.kunde}`, o.express && el("span",{className:"tag",textContent:"EXPRESS"})), el("div",{textContent:what(o)})),
       el("div",{className:"when" + (o.termin && o.termin < today() && !o.ausgeliefert ? " late" : "")}, el("span",{className:"sub",textContent:o.lieferart === "Abholung" ? "Abholtermin" : "Liefertermin"}),

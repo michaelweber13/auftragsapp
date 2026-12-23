@@ -10,14 +10,14 @@ Ich bin kein Programmierer: Änderungen kurz und verständlich erklären.
 - `static/` – Oberfläche (PWA, kein Build-Schritt)
   - `index.html`, `style.css`, `manifest.webmanifest`, Icons
   - `app.js` – Rahmen (`go`, `page`, `leave`), Auftragslisten (`drawResults`), Formular, geöffneter Auftrag, Scannen, Etikett
-  - `server-client.js` – Aufrufe an `/api/...`, Anmeldung, Menü und Menü-Seiten (Transport, Zeiten, Offerten, Kunden, Benutzer …)
+  - `server-client.js` – Aufrufe an `/api/...`, Anmeldung, Menü und Menü-Seiten (Transport, Zeiten, Offerten, Auftragsbestätigungen, Kunden, Benutzer …)
   - `qr.js` – QR-Codes erzeugen; `jsQR.js` – QR-Codes lesen (fremde Bibliothek, nicht ändern; wird mit `scanner-laden` geholt)
 - `daten/` – `auftraege.db` (SQLite) und `backups/`. **Echte Daten: nie löschen, nie überschreiben, nicht ins Git.**
   Pfad lässt sich mit der Umgebungsvariable `AUFTRAG_DATEN` ändern – für Experimente einen eigenen Datenordner nehmen.
 - `ANLEITUNG.md` – Anleitung für Benutzer. Bei Änderungen am Verhalten mit nachführen.
 - `Caddyfile` – Beispiel für HTTPS mit Caddy.
 
-Datenbank-Tabellen: `users` (`station` = Standard, `stations` = feste Stationen bei `locked`), `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung), `offers` (Offerten), `settings` (Einstellungen als JSON: `automatik`, `etikett`, `automatik_stand`), `customers` (Name, Adresse, `kontakte` als JSON-Liste; wird beim Speichern eines Auftrags nachgeführt; im Auftrag steht die Kontaktperson in `telefon`).
+Datenbank-Tabellen: `users` (`station` = Standard, `stations` = feste Stationen bei `locked`), `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung), `offers` (Offerten), `confirmations` (Auftragsbestätigungen), `settings` (Einstellungen als JSON: `automatik`, `etikett`, `automatik_stand`), `customers` (Name, Adresse, `kontakte` als JSON-Liste; wird beim Speichern eines Auftrags nachgeführt; im Auftrag steht die Kontaktperson in `telefon`).
 Material von Scheren/Sägen steht im Auftrag unter `material`.
 Zeitpunkte überall in Sekunden seit 1970 speichern (`time.time()`, mit Nachkommastellen), nie in Millisekunden; die Oberfläche rechnet erst beim Anzeigen um (`fmtTime`, `nowSeconds` in app.js).
 Ältere Aufträge rechnet `unify_timestamps()` bei jedem Start um, falls noch Millisekunden vorkommen (vorher Backup `vor-umstellung-….db`, wird nie automatisch gelöscht). Alte Protokolleinträge behalten die Millisekunden, das Protokoll ist unveränderlich.
@@ -43,6 +43,9 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
   `art` «positionen» oder «pauschal» (nur `freitext` + `gesamtpreis`, `inkl_mwst` ja/nein; ältere Offerten ohne diese Felder = Positionen);
   bei Positionen heisst `menge` null = fester Preis, `menge` und `preis` null = reine Textzeile;
   Admin/Büro schreiben, Buchhaltung liest; Total auf 5 Rappen gerundet; «Auftrag daraus erstellen» füllt neuen Auftrag vor
+- Auftragsbestätigungen (AB): Tabelle `confirmations`, Aufbau wie Offerten (gemeinsames Formular `showPapers`, Unterschiede in `PAPERS`; Server `clean_document`),
+  dazu `liefertermin`, `lieferart`, `auftrag`, `offerte` (Nummern als Text), ohne Status; `erstellt` in Sekunden. Nummer 26-AB001, ein Nummernkreis für alle.
+  Admin, Büro und Buchhaltung schreiben; aus Auftrag (Preise aus dessen Offerte), aus Offerte oder leer. Speichert die Buchhaltung, bleibt die Kundenliste unverändert
 - Protokoll sieht nur der Admin; Schalter Hell/Dunkel pro Gerät (`localStorage` «theme»)
 - Aufbau (von Michael am 23.12.2026 anhand von Bildern gewählt): am PC Menü links, am Handy Leiste unten (Aufträge, Scannen, Mehr). Listen Laufend, Ausser Haus,
   Fertig im Lager, Archiv; laufende nach Termin gruppiert, Express zuoberst in der Gruppe; Lasertermin nur im geöffneten Auftrag. Menüpunkte sind Seiten (`page`), nur kurze Eingaben sind Fenster (`dialog`)
