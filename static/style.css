@@ -301,7 +301,7 @@ video{width:100%;border-radius:6px;background:#000}
 .paper .to{margin:0 0 12mm 95mm;min-height:25mm}
 .paper table{width:100%;border-collapse:collapse;margin:10px 0}
 .paper th,.paper td{border-bottom:1px solid #999;padding:4px 6px;text-align:left;vertical-align:top}
-.paper .totals{margin-left:auto;width:70mm}
+.paper .totals{margin-left:auto;width:85mm}
 @media print{.paper.printonly{display:block}.paper,.paper *{color:#000!important}}
 .paper{width:100%}
 .paper td.num,.paper th:nth-child(n+3){text-align:right}

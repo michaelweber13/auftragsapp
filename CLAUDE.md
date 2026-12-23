@@ -36,7 +36,10 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 - Pro Auftrag: Kanten K40/K250/K320/K1000 (`kanten_art`), Schweissen «Laser» (`schweissen_art`), Entgraten «Weber»/«Von Hand» (`entgraten_art`),
   Walzen «Gross»/«Klein» (`walzen_art`), Grundieren Farbe (`grundieren_farbe`), Pulverbeschichten Farbe RAL (`pulver_farbe`), Lasertermin (`lasertermin`).
   Optionen beim Erfassen immer sichtbar, eckige Kästchen (nur eines pro Station); Pflicht nur bei Entgraten und Walzen
-- Offerten: Tabelle `offers` (`nr` fortlaufend, Rest als JSON in `data`: Kunde, Positionen, Rabatt, MWST 8.1 %, Status, `auftrag`);
+- Offerten: Tabelle `offers` (`nummer` = sichtbare Nummer, `nr` nur interne Reihenfolge, Rest als JSON in `data`: Kunde, Positionen, Rabatt, MWST 8.1 %, Status, `auftrag`);
+  Nummer = Jahr + eigener Nummernkreis pro Person (`users.offertenkreis` 1–9: 26-1000, 26-2000; nach 26-1999 folgt 26-10000), nie doppelt, ältere behalten ihre;
+  `art` «positionen» oder «pauschal» (nur `freitext` + `gesamtpreis`, `inkl_mwst` ja/nein; ältere Offerten ohne diese Felder = Positionen);
+  bei Positionen heisst `menge` null = fester Preis, `menge` und `preis` null = reine Textzeile;
   Admin/Büro schreiben, Buchhaltung liest; Total auf 5 Rappen gerundet; «Auftrag daraus erstellen» füllt neuen Auftrag vor
 - Protokoll sieht nur der Admin; Schalter Hell/Dunkel pro Gerät (`localStorage` «theme»)
 - Aufbau (von Michael am 23.12.2026 anhand von Bildern gewählt): am PC Menü links, am Handy Leiste unten (Aufträge, Scannen, Mehr). Listen Laufend, Ausser Haus,

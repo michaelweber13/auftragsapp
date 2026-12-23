@@ -58,7 +58,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-23.4"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-23.5"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
@@ -147,6 +147,14 @@ def migrate(con):
     if "auto" not in [r["name"] for r in con.execute("PRAGMA table_info(times)")]:
         # What ended the time automatically: "pause", "feierabend" or nothing.
         con.execute("ALTER TABLE times ADD COLUMN auto TEXT NOT NULL DEFAULT ''")
+    if "offertenkreis" not in columns:
+        # First digit of the person's offer numbers: 1 = 26-1000, 2 = 26-2000; 0 = not decided yet.
+        con.execute("ALTER TABLE users ADD COLUMN offertenkreis INTEGER NOT NULL DEFAULT 0")
+    if "nummer" not in [r["name"] for r in con.execute("PRAGMA table_info(offers)")]:
+        # The number people see. Older offers keep theirs; "nr" only counts on and gives the order in the list.
+        con.execute("ALTER TABLE offers ADD COLUMN nummer TEXT NOT NULL DEFAULT ''")
+        con.execute("UPDATE offers SET nummer=CAST(nr AS TEXT)")
+    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS offers_nummer ON offers(nummer)")
 
 
 # ---------- settings ----------
@@ -556,10 +564,12 @@ def clean_shipping(body):
 
 
 OFFER_STATUS = ["offen", "angenommen", "abgelehnt"]
+# Added later: "pauschal" is an offer with one free text and one price instead of items. Older offers have none of these fields.
+OFFER_DEFAULTS = {"art": "positionen", "freitext": "", "gesamtpreis": None, "inkl_mwst": False}
 
 
 def clean_offer(body):
-    """An offer as typed in the offer window: customer, items with quantity and price, VAT."""
+    """An offer as typed in the offer window: customer, items or one text with a total price, VAT."""
     def text(k, limit):
         v = body.get(k, "")
         if not isinstance(v, str) or len(v) > limit:
@@ -567,14 +577,17 @@ def clean_offer(body):
         return v.strip()
     def number(v, low=0.0, high=1e9):
         try:
-            v = float(str(v).replace("'", "").replace(",", ".") or 0)
+            v = float(re.sub(r"['’\s]", "", str(v)).replace(",", ".") or 0)
         except ValueError:
             raise Fail(400, "Menge und Preis müssen Zahlen sein.")
         if not (low <= v <= high):
             raise Fail(400, "Eine Zahl der Offerte ist ausserhalb des erlaubten Bereichs.")
         return round(v, 4)
+    def optional(v, low=0.0):
+        """Left empty is not the same as 0: an item without quantity has a fixed price, without price it is only text."""
+        return None if v is None or not str(v).strip() else number(v, low)
     out = {k: text(k, n) for k, n in (("kunde", 300), ("adresse", 300), ("kontakt", 300), ("betreff", 300), ("einleitung", 3000),
-                                       ("schluss", 3000), ("datum", 10), ("gueltig", 10), ("auftrag", 20))}
+                                       ("schluss", 3000), ("freitext", 10000), ("datum", 10), ("gueltig", 10), ("auftrag", 20))}
     if not out["kunde"]:
         raise Fail(400, "Der Kunde ist Pflicht.")
     for k in ("datum", "gueltig"):
@@ -590,19 +603,53 @@ def clean_offer(body):
         words, unit = it.get("text", ""), it.get("einheit", "")
         if not isinstance(words, str) or not isinstance(unit, str) or len(words) > 2000 or len(unit) > 20:
             raise Fail(400, "Eine Position ist zu lang.")
-        line = {"text": words.strip(), "einheit": unit.strip(), "menge": number(it.get("menge", 0)), "preis": number(it.get("preis", 0), -1e9)}
+        line = {"text": words.strip(), "einheit": unit.strip(), "menge": optional(it.get("menge", 0)), "preis": optional(it.get("preis", 0), -1e9)}
         if line["text"] or line["preis"]:
             out["positionen"].append(line)
     out["rabatt"], out["mwst"] = number(body.get("rabatt", 0), 0, 100), number(body.get("mwst", 8.1), 0, 100)
+    out["art"], out["inkl_mwst"] = body.get("art", "positionen"), body.get("inkl_mwst", False)
+    if out["art"] not in ("positionen", "pauschal") or not isinstance(out["inkl_mwst"], bool):
+        raise Fail(400, "Ungültige Preisangabe.")
+    out["gesamtpreis"] = optional(body.get("gesamtpreis"))
     if body.get("status", "offen") not in OFFER_STATUS:
         raise Fail(400, "Ungültiger Status.")
     out["status"] = body.get("status", "offen")
     return out
 
 
+def offer_range(con, user, year):
+    """The person's first digit for offer numbers. Without one they get the lowest free digit, if possible one unused this year."""
+    if user["offertenkreis"]:
+        return user["offertenkreis"]
+    taken = {r["offertenkreis"] for r in con.execute("SELECT offertenkreis FROM users")}
+    used = {int(r["nummer"][3]) for r in con.execute("SELECT nummer FROM offers WHERE nummer LIKE ?", (year + "-%",))}
+    free = sorted(set(range(1, 10)) - taken, key=lambda k: (k in used, k))
+    if not free:
+        raise Fail(400, "Alle neun Nummernkreise für Offerten sind vergeben. Der Admin kann unter «Benutzer» einen frei machen.")
+    con.execute("UPDATE users SET offertenkreis=? WHERE id=?", (free[0], user["id"]))
+    log(con, user["login"], "Offertennummern zugeteilt", user["name"], {"offertennummern": f"{free[0]}000"})
+    return free[0]
+
+
+def next_offer_number(con, user):
+    """Year and the person's own count: 26-1000, 26-1001 … After 26-1999 comes 26-10000, so the first digit always shows the person."""
+    year = datetime.date.today().strftime("%y")
+    first = offer_range(con, user, year)
+    last = max((int(r["nummer"][3:]) for r in con.execute("SELECT nummer FROM offers WHERE nummer LIKE ?", (f"{year}-{first}%",))), default=first * 1000 - 1)
+    following = last + 1
+    if last >= first * 1000 and str(following)[0] != str(first):
+        following = first * 10 ** len(str(last))
+    return f"{year}-{following}"
+
+
 def offer_total(o):
     """Net, VAT and total in CHF, the total rounded to 5 Rappen."""
-    net = sum(p["menge"] * p["preis"] for p in o["positionen"]) * (1 - o["rabatt"] / 100)
+    if o["art"] == "pauschal":
+        net = (o["gesamtpreis"] or 0) * (1 - o["rabatt"] / 100)
+        if o["inkl_mwst"]:
+            net /= 1 + o["mwst"] / 100
+    else:
+        net = sum((1 if p["menge"] is None else p["menge"]) * (p["preis"] or 0) for p in o["positionen"]) * (1 - o["rabatt"] / 100)
     vat = net * o["mwst"] / 100
     return round(net, 2), round(vat, 2), round(round((net + vat) * 20) / 20, 2)
 
@@ -1273,29 +1320,29 @@ class Handler(BaseHTTPRequestHandler):
             if method != "GET":
                 need_office()
             if path == "/api/offers" and method == "GET":
-                return 200, [{"id": r["id"], "nr": r["nr"], **json.loads(r["data"])} for r in con.execute("SELECT * FROM offers ORDER BY nr DESC")]
+                return 200, [{"id": r["id"], "nr": r["nummer"], **json.loads(r["data"])} for r in con.execute("SELECT * FROM offers ORDER BY nr DESC")]
             m = re.fullmatch(r"/api/offers(?:/(\d+))?", path)
             if m and method in ("POST", "PATCH") and bool(m.group(1)) == (method == "PATCH"):
                 data = clean_offer(body)
                 if method == "POST":
-                    nr = con.execute("SELECT COALESCE(MAX(nr),0)+1 FROM offers").fetchone()[0]
+                    nr = next_offer_number(con, user)
                     data |= {"erstellt": time.time(), "von": user["name"]}
-                    cur = con.execute("INSERT INTO offers(nr,data) VALUES(?,?)", (nr, json.dumps(data, ensure_ascii=False)))
+                    cur = con.execute("INSERT INTO offers(nr,nummer,data) VALUES((SELECT COALESCE(MAX(nr),0)+1 FROM offers),?,?)", (nr, json.dumps(data, ensure_ascii=False)))
                     log(con, login, "Offerte erstellt", f"Offerte {nr}", {"kunde": data["kunde"], "total": offer_total(data)[2]})
                     save_customer(con, login, data["kunde"], data["adresse"] or None, data["kontakt"])
                     return 200, {"ok": True, "id": cur.lastrowid, "nr": nr}
                 row = con.execute("SELECT * FROM offers WHERE id=?", (int(m.group(1)),)).fetchone()
                 if not row:
                     raise Fail(404, "Offerte nicht gefunden.")
-                old = json.loads(row["data"])
+                old = OFFER_DEFAULTS | json.loads(row["data"])
                 data = {k: v for k, v in old.items() if k not in data} | data
                 diff = {k: {"vorher": old.get(k), "nachher": v} for k, v in data.items() if old.get(k) != v}
                 con.execute("UPDATE offers SET data=? WHERE id=?", (json.dumps(data, ensure_ascii=False), row["id"]))
                 if diff:
-                    log(con, login, "Offerte geändert", f"Offerte {row['nr']}", diff)
+                    log(con, login, "Offerte geändert", f"Offerte {row['nummer']}", diff)
                 if {"kunde", "adresse", "kontakt"} & diff.keys():
                     save_customer(con, login, data["kunde"], data["adresse"] or None, data["kontakt"])
-                return 200, {"ok": True, "id": row["id"], "nr": row["nr"]}
+                return 200, {"ok": True, "id": row["id"], "nr": row["nummer"]}
             raise Fail(404, "Unbekannte Adresse.")
 
         if path in ("/api/times", "/api/times.csv") and method == "GET":
@@ -1370,7 +1417,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = con.execute("SELECT id,data FROM orders WHERE deleted=1")
             return 200, [{"id": r["id"], **json.loads(r["data"])} for r in rows]
         if path == "/api/users" and method == "GET":
-            rows = con.execute("SELECT id,login,name,role,active,station,stations,locked,scanmode FROM users ORDER BY login")
+            rows = con.execute("SELECT id,login,name,role,active,station,stations,locked,scanmode,offertenkreis FROM users ORDER BY login")
             return 200, [dict(r) | {"stations": [k for k in r["stations"].split(",") if k]} for r in rows]
         if path == "/api/users" and method == "POST":
             name = str(body.get("name", "")).strip()
@@ -1398,6 +1445,15 @@ class Handler(BaseHTTPRequestHandler):
                 if other["id"] != user["id"]:
                     con.execute("DELETE FROM sessions WHERE user_id=?", (other["id"],))
                 log(con, login, "Scan-Einstellung geändert", other["name"], {"beim_scannen": [other["scanmode"], body["scanmode"]]})
+            if "offertenkreis" in body:
+                first = body["offertenkreis"]
+                if type(first) is not int or not 0 <= first <= 9:
+                    raise Fail(400, "Ungültiger Nummernkreis für Offerten.")
+                holder = first and con.execute("SELECT name FROM users WHERE offertenkreis=? AND id!=?", (first, other["id"])).fetchone()
+                if holder:
+                    raise Fail(400, f"Die Offertennummern ab {first}000 hat schon {holder['name']}.")
+                con.execute("UPDATE users SET offertenkreis=? WHERE id=?", (first, other["id"]))
+                log(con, login, "Offertennummern geändert", other["name"], {"offertennummern": [other["offertenkreis"] * 1000, first * 1000]})
             if {"station", "stations", "locked"} & body.keys():
                 old = [k for k in other["stations"].split(",") if k]
                 station, stations, locked = check_stations(body.get("station", other["station"]) or "", body.get("stations", old),
