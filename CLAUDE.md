@@ -19,6 +19,8 @@ Ich bin kein Programmierer: Änderungen kurz und verständlich erklären.
 
 Datenbank-Tabellen: `users` (`station` = Standard, `stations` = feste Stationen bei `locked`), `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung), `offers` (Offerten), `settings` (Einstellungen als JSON: `automatik`, `etikett`, `automatik_stand`), `customers` (Name, Adresse, `kontakte` als JSON-Liste; wird beim Speichern eines Auftrags nachgeführt; im Auftrag steht die Kontaktperson in `telefon`).
 Material von Scheren/Sägen steht im Auftrag unter `material`.
+Zeitpunkte überall in Sekunden seit 1970 speichern (`time.time()`, mit Nachkommastellen), nie in Millisekunden; die Oberfläche rechnet erst beim Anzeigen um (`fmtTime`, `nowSeconds` in app.js).
+Ältere Aufträge rechnet `unify_timestamps()` bei jedem Start um, falls noch Millisekunden vorkommen (vorher Backup `vor-umstellung-….db`, wird nie automatisch gelöscht). Alte Protokolleinträge behalten die Millisekunden, das Protokoll ist unveränderlich.
 Neue Spalten nur über `migrate()` in `server.py`, damit bestehende Datenbanken weiter funktionieren.
 
 ## Starten (Windows: `python` statt `python3`)
@@ -74,8 +76,6 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 - Testanleitung: https://claude.ai/artifact/65T4TF1pCxfGUspkN66kcU
 
 ## Offen
-- Langfristig (von Michael gewünscht): Zeitstempel vereinheitlichen. Heute `times` in Sekunden, im Auftrags-JSON (`st.start`, `st.ende`,
-  `notizen.zeit`, `ausgeliefert.zeit`, `erstellt`) in Millisekunden, `auto_bis` in Sekunden. Braucht eine Umrechnung der bestehenden Daten in `migrate()`
 - Etikettendrucker: Modell noch unbekannt; danach allenfalls Direktdruck ohne Druckfenster (ZPL)
 - Heimnetz-Modus mit echtem Handy testen (Foto-Scan)
 - Vor echtem Firmeneinsatz: HTTPS einrichten, Prüfung durch IT

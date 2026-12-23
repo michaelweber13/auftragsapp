@@ -507,7 +507,7 @@ const VERSION = "2026-12-23.6";   // same value as in server.py
     }
     function drawOrder(x){
       const {o} = x, gone = x.entries.filter(r => r.void), people = [...new Set(x.entries.filter(r => !r.void).map(r => r.name))].map(name => ({name, min:minutes(x.entries.filter(r => r.name === name))})).sort((a,b) => b.min - a.min);
-      const facts = [["Status", !o.id ? "Gelöscht" : o.ausgeliefert ? "Ausgeliefert " + new Date(o.ausgeliefert).toLocaleDateString("de-CH",{day:"2-digit",month:"2-digit",year:"numeric"}) : o.finished ? "Fertig im Lager" : "Läuft"], ["Lagerort", o.lagerort], ["Liefertermin", fmtDate(o.termin)], ["Offerte", o.offerte], ["Angebot Verzinkerei", o.verzinkerei],
+      const facts = [["Status", !o.id ? "Gelöscht" : o.ausgeliefert ? "Ausgeliefert " + new Date(o.ausgeliefert*1000).toLocaleDateString("de-CH",{day:"2-digit",month:"2-digit",year:"numeric"}) : o.finished ? "Fertig im Lager" : "Läuft"], ["Lagerort", o.lagerort], ["Liefertermin", fmtDate(o.termin)], ["Offerte", o.offerte], ["Angebot Verzinkerei", o.verzinkerei],
         ...Object.entries(o.material || {}).map(([k,m]) => ["Material " + (NAME[k] || k), materialText(m)])].filter(([,v]) => v);
       const pair = (a, b) => el("div",{className:"pair"}, el("span",{textContent:a}), el("span",{textContent:b}));
       return [
