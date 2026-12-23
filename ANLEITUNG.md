@@ -4,7 +4,7 @@ Braucht nur Python 3.10 oder neuer. Unter Windows `python` statt `python3` schre
 Alle Befehle im Ordner `auftragsapp` ausführen.
 
 ## So ist die App aufgebaut
-- **Am PC** steht das Menü links: Aufträge, Offerten, Kunden, Transport, Zeiten und «Verwaltung» (Benutzer, Einstellungen,
+- **Am PC** steht das Menü links: Aufträge, Offerten, Auftragsbestätigungen, Kunden, Transport, Zeiten und «Verwaltung» (Benutzer, Einstellungen,
   Protokoll, Gelöschte Aufträge). Jede Person sieht nur, was ihre Rolle erlaubt. Unten im Menü: Hell/Dunkel, Passwort, Abmelden.
 - **Am Handy** ist unten eine Leiste mit «Aufträge», «Scannen» und «Mehr» (das ganze Menü).
 - **Aufträge** hat vier Listen: Laufend, Ausser Haus, Fertig im Lager, Archiv. Die laufenden sind nach Termin gruppiert:
@@ -14,7 +14,7 @@ Alle Befehle im Ordner `auftragsapp` ausführen.
 - **Suche:** ein Feld für alles, es sucht auch im Lager und im Archiv. Der Handscanner funktioniert auf jeder Seite.
   Eine eingetippte Auftragsnummer mit Enter öffnet den Auftrag, gebucht wird nur beim Scannen des QR-Codes.
 - **Im Auftrag** steht zuoberst, was jetzt zu tun ist. Andere Stationen bucht man unter «Stationen» mit einem Klick auf die Zeile.
-- Wer eine Seite mit nicht gespeicherten Eingaben (Auftrag, Offerte) verlässt, wird vorher gefragt.
+- Wer eine Seite mit nicht gespeicherten Eingaben (Auftrag, Offerte, Auftragsbestätigung) verlässt, wird vorher gefragt.
 
 ## 1. Auf dem eigenen PC ausprobieren
     python3 server.py scanner-laden      # einmalig, braucht Internet (für den Kamera-Scanner)
@@ -74,6 +74,7 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 | Erfassen, ändern, löschen | ja | ja | nein | nein |
 | Protokoll ansehen | ja | nein | nein | nein |
 | Offerten schreiben | ja | ja | nein | nein (nur ansehen) |
+| Auftragsbestätigungen schreiben | ja | ja | nein | ja |
 | Zeiten ansehen | ja (alle) | nein | nein | ja (nur fertige Aufträge) |
 | Zeiten korrigieren | ja | nein | nein | ja |
 | Transportplan und «Ausser Haus» ansehen | ja | ja | nein | ja |
@@ -180,6 +181,15 @@ endet sie, und die Station steht auf «Pausiert» und kann mit «Weiter» fortge
   Ältere Offerten behalten ihre Nummer. «Drucken / PDF» gibt die Offerte als Brief aus, oben bleibt Platz für das Firmen-Briefpapier.
   «Auftrag daraus erstellen» öffnet einen neuen Auftrag mit Kunde, Adresse, Kontakt und Offertennummer;
   nach dem Speichern steht die Offerte auf «Angenommen» mit der Auftragsnummer. Alles kommt ins Protokoll.
+- **Auftragsbestätigungen** (Menü «Auftragsbestätigungen»; Admin, Büro und Buchhaltung): «Neue Auftragsbestätigung», dann
+  einen Auftrag oder eine Offerte wählen oder «Ohne Vorlage beginnen». Es geht auch direkt aus einem geöffneten Auftrag
+  («Auftragsbestätigung», am Handy das Blatt-Symbol) oder aus einer Offerte («Auftragsbestätigung daraus erstellen»).
+  Übernommen werden Kunde, Adresse, Kontakt, Betreff, Liefertermin und die Nummern. Die Preise kommen aus der Offerte; steht im Auftrag keine
+  Offertennummer aus der App, trägt man sie selber ein. Ohne Preis druckt es kein Total, darauf weist ein roter Text hin.
+  Ausfüllen und drucken wie bei den Offerten. Alles lässt sich vor und nach dem Speichern ändern; Auftrag und Offerte bleiben dabei, wie sie sind.
+  Die Nummern heissen 26-AB001, 26-AB002 … und zählen für alle gemeinsam, im neuen Jahr ab 27-AB001.
+  Gibt es für einen Auftrag oder eine Offerte schon eine, bietet die App an, diese zu öffnen. Alles kommt ins Protokoll.
+  Neue Kunden und Adressen merkt sich die App nur, wenn Admin oder Büro speichern, nicht bei der Buchhaltung.
 - **Hell / Dunkel:** Der Schalter unten im Menü, am Handy unter «Mehr». Die Wahl gilt für dieses Gerät.
 - Nach der letzten Station öffnet sich die Lager-Seite. Ohne Angabe bleibt der Auftrag bei den laufenden («Lagerort fehlt»).
 - Zeiterfassung pro Auftrag als Excel: beim Auftrag oder unter «Zeiten» (Admin und Buchhaltung).

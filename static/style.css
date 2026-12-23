@@ -201,7 +201,7 @@ th{text-align:left;font-size:13px;color:var(--muted);font-weight:600;border-bott
 td{border-bottom:1px solid var(--line);padding:9px 8px;vertical-align:middle}
 .flat table>tbody>tr:last-child>td{border-bottom:0}
 td.num,th.num,input.num{text-align:right;font-variant-numeric:tabular-nums}td.num{white-space:nowrap}
-tr.click{cursor:pointer}
+tr.click{cursor:pointer}tr.click>td:first-child{white-space:nowrap}
 tr.click:hover td{background:var(--soft)}
 /* Recorded times */
 .tabline{display:flex;align-items:flex-end;gap:16px}.tabline .tabs{flex:1;min-width:0}
@@ -244,6 +244,7 @@ dialog::backdrop{background:#000a}
 dialog>*+*,dialog form>*+*{margin-top:12px}
 dialog .dhead{position:sticky;top:-18px;margin:-18px -18px 0;padding:16px 18px;background:var(--surface);border-bottom:1px solid var(--line);z-index:2;display:flex;gap:8px;align-items:center}
 dialog .dhead h2{flex:1;font-size:20px}
+dialog>input[type=search]{width:100%}
 dialog .kinds label.check{font-size:18px;font-weight:600}
 video{width:100%;border-radius:6px;background:#000}
 
@@ -301,6 +302,7 @@ video{width:100%;border-radius:6px;background:#000}
   .timefilter{grid-template-columns:1fr 1fr}
   .order.time{grid-template-columns:auto minmax(0,1fr) auto}.order.time .date{display:none}.order.time .hours{grid-column:3;grid-row:1;align-self:start}
   .withsum{padding-right:15px}
+  .bestaetigungen .row>h1{flex:1 0 100%;font-size:24px}
   .timetitle{flex-wrap:nowrap}.sumbig b{font-size:24px}.sumbig:not(.small) .sub{display:none}
   .tabline{flex-wrap:wrap;gap:8px}.tabline .tabs{flex:1 0 100%}.tabline .sumbig{margin-left:auto}
   .timestation>h2{padding:9px 58px 3px 14px}
