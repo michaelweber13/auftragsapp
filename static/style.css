@@ -134,3 +134,20 @@ table.lines input.unit{width:70px}
 dialog.offers label textarea{width:100%;color:var(--fg)}
 dialog.offers label{flex:1 1 auto}
 dialog.offers .stack>.grid,dialog.offers .stack>label,dialog.offers .stack>.stack,dialog.offers .stack>.row{align-self:stretch}
+/* Similar customer, away at the galvanizer, settings */
+.similar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:#fff6d6;color:#3d3000;border-left:4px solid var(--run);border-radius:3px;padding:6px 8px;font-size:14px}
+.similar button{min-height:34px;padding:3px 10px;color:var(--fg)}
+.grid>.stack{align-items:stretch;gap:6px;min-width:0}
+.away{align-self:flex-start;border:1px dashed var(--accent);border-radius:3px;padding:2px 8px;font-size:14px;font-weight:600}
+.away.late{border-color:var(--late)}
+.days{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.settings>form>b,.settings>form>span.muted{display:block}
+.break label:not(.check){flex:0 0 120px}
+/* Label: only the picture, on a page of its own size */
+#labelprint{position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden}
+@media print{
+  body.label-printing{background:#fff;margin:0}
+  body.label-printing>*:not(#labelprint){display:none!important}
+  body.label-printing>#labelprint{position:static;width:auto;height:auto;overflow:visible}
+  #labelprint img{display:block}
+}

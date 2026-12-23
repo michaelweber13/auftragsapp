@@ -1,5 +1,5 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-11.6";   // same value as in server.py
+const VERSION = "2026-12-23.1";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -131,13 +131,19 @@ const VERSION = "2026-12-11.6";   // same value as in server.py
   const PACKS = ["Paletten","Palette klein","Verschlag","Schachtel","Lose","Auf Holz"];
   const SIZED = ["Verschlag","Auf Holz"];
 
+  // Default storage place: Halle 2 when the order was finished at Kanten or Lasern, otherwise Halle 1.
+  function usualPlace(order, lastStation){
+    const last = lastStation || order.route.reduce((a,b) => (order.st?.[b]?.ende || 0) >= (order.st?.[a]?.ende || 0) ? b : a);
+    return ["kanten","lasern"].includes(last) ? "Halle 2" : "Halle 1";
+  }
+
   // lastStation is set right after finishing: then the page can only be left by saving or by taking the report back.
   window.askStorage = (order, lastStation) => {
     if (document.querySelector("dialog.lager") || me.role === "buchhaltung") return;
     const rows = [], list = el("div"), error = el("div",{className:"late",role:"alert"});
     function addRow(old){
       const choose = (label, options, value) => { const s = select(label, [["","Bitte wählen"], ...options.map(x => [x,x])], value); s.required = true; return s; };
-      const ort = choose("Lagerort", PLACES, old?.ort || ""), pack = choose("Verpackung", PACKS, old?.verpackung || "");
+      const ort = choose("Lagerort", PLACES, old?.ort || usualPlace(order, lastStation)), pack = choose("Verpackung", PACKS, old?.verpackung || "");
       const count = el("input",{type:"number",min:1,max:99999,required:true,ariaLabel:"Anzahl",value:old?.anzahl || 1});
       const sizes = [["laenge","Länge (m)"],["breite","Breite (m)"],["hoehe","Höhe (m), freiwillig"]]
         .map(([key,label]) => [key, el("input",{type:"number",min:0.01,max:100,step:0.01,inputMode:"decimal",ariaLabel:label,value:old?.[key] || ""}), label]);
@@ -205,6 +211,84 @@ const VERSION = "2026-12-11.6";   // same value as in server.py
   window.askGalv = o => ask(`Auftrag ${o.nr}: Verzinken`, "Angebotsnummer der Verzinkerei", o.verzinkerei_offerte, false, 100,
     async offerte => { await write("POST",`/api/orders/${o.id}/verzinkerei`,{offerte}); say("Angebotsnummer gespeichert"); });
 
+  // Sent to the galvanizer: when, and when it should be back.
+  window.askShipping = o => {
+    const old = isAway(o) ? o.verzinker : null;
+    const versand = el("input",{type:"date",required:true,value:old?.versand || today(),max:today()}), erwartet = el("input",{type:"date",value:old?.erwartet || ""});
+    const error = el("div",{className:"late",role:"alert"});
+    const f = el("form",{}, el("div",{className:"grid"}, el("label",{},"Versanddatum",versand), el("label",{},"Zurück erwartet (freiwillig)",erwartet)), error,
+      el("div",{className:"row"}, el("button",{className:"primary",textContent:old ? "Speichern" : "Zum Verzinker geschickt"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => d.close()})));
+    f.onsubmit = async e => {
+      e.preventDefault();
+      try { await write("POST",`/api/orders/${o.id}/versand`,{versand:versand.value,erwartet:erwartet.value}); d.close(); say(old ? "Datum gespeichert" : `Auftrag ${o.nr} ist beim Verzinker`); }
+      catch (x) { error.textContent = x.message; }
+    };
+    const d = dialog(`Auftrag ${o.nr}: Zum Verzinker`, true, el("p",{textContent:o.kunde}), f);
+  };
+
+  // ---- label printing: a page of exactly the label's size, handed to the printer by the browser ----
+  window.printLabel = async o => {
+    document.getElementById("labelprint")?.remove();
+    const {breite, hoehe} = window.labelSize;
+    const img = el("img",{alt:`Etikett ${o.nr}`,src:drawLabel(o).toDataURL("image/png")});
+    const box = el("div",{id:"labelprint"},
+      el("style",{textContent:`@page{size:${breite}mm ${hoehe}mm;margin:0}@media print{#labelprint img{width:${breite}mm;height:${hoehe - 0.2}mm}}`}), img);
+    document.body.append(box); document.body.classList.add("label-printing");
+    addEventListener("afterprint", () => { document.body.classList.remove("label-printing"); box.remove(); }, {once:true});
+    await img.decode();
+    print();
+  };
+
+  // ---- settings: automatic break, closing time and label size, admin only ----
+  const DAYS = ["Mo","Di","Mi","Do","Fr","Sa","So"];
+  const SIZES = [["62x100","62 × 100 mm (Brother-Rolle 62 mm)"],["62x29","62 × 29 mm"],["102x51","102 × 51 mm"],["100x150","100 × 150 mm"],["","Eigene Grösse"]];
+  async function showSettings(){
+    const {automatik:a, etikett:size} = await api("GET","/api/settings");
+    const error = el("div",{className:"late",role:"alert"});
+    const active = el("input",{type:"checkbox",checked:a.aktiv}), on = el("input",{type:"checkbox",checked:a.weiter});
+    const ends = a.feierabend.map((t,i) => el("input",{type:"time",value:t,ariaLabel:"Feierabend " + DAYS[i]}));
+    const list = el("div",{className:"stack"});
+    const addBreak = b => {
+      const von = el("input",{type:"time",required:true,value:b.von,ariaLabel:"Pause von"}), bis = el("input",{type:"time",required:true,value:b.bis,ariaLabel:"Pause bis"});
+      const days = DAYS.map((_,i) => el("input",{type:"checkbox",checked:b.tage.includes(i)}));
+      const row = el("div",{className:"entry row break"}, el("label",{},"Von",von), el("label",{},"Bis",bis),
+        el("span",{className:"inline-choice"}, ...days.map((box,i) => el("label",{className:"check"}, box, DAYS[i]))),
+        el("button",{type:"button",textContent:"✕",title:"Pause entfernen",ariaLabel:"Pause entfernen",onclick:() => row.remove()}));
+      row.read = () => ({von:von.value,bis:bis.value,tage:days.flatMap((box,i) => box.checked ? [i] : [])});
+      list.append(row);
+    };
+    a.pausen.forEach(addBreak);
+    const times = el("form",{},
+      el("h3",{className:"group",textContent:"Pause und Feierabend"}),
+      el("label",{className:"check"}, active, "Automatik einschalten"),
+      el("span",{className:"muted",textContent:"Alle laufenden Zeiten werden zu diesen Uhrzeiten angehalten. Wer weiterarbeitet, drückt beim Auftrag «Weiter»."}),
+      el("b",{textContent:"Pausen"}), list,
+      el("button",{type:"button",textContent:"+ Pause",onclick:() => addBreak({von:"",bis:"",tage:[0,1,2,3,4]})}),
+      el("label",{className:"check"}, on, "Nach der Pause automatisch weiterlaufen lassen"),
+      el("b",{textContent:"Feierabend"}), el("span",{className:"muted",textContent:"Leer lassen, wenn an diesem Tag nichts automatisch beendet werden soll."}),
+      el("div",{className:"days"}, ...ends.map((input,i) => el("label",{},DAYS[i],input))), error,
+      el("button",{className:"primary",textContent:"Pause und Feierabend speichern"}));
+    times.onsubmit = async e => {
+      e.preventDefault(); error.textContent = "";
+      try { await api("PUT","/api/settings/automatik",{aktiv:active.checked,weiter:on.checked,feierabend:ends.map(x => x.value),pausen:[...list.children].map(r => r.read())}); d.close(); say(active.checked ? "Gespeichert. Die Automatik ist eingeschaltet." : "Gespeichert. Die Automatik ist ausgeschaltet."); }
+      catch (x) { error.textContent = x.message; }
+    };
+    const w = el("input",{type:"number",min:25,max:210,step:0.1,required:true,value:size.breite}), h = el("input",{type:"number",min:25,max:210,step:0.1,required:true,value:size.hoehe});
+    const preset = select("Etikettengrösse", SIZES, SIZES.some(([v]) => v === `${size.breite}x${size.hoehe}`) ? `${size.breite}x${size.hoehe}` : "", () => { if (preset.value) [w.value, h.value] = preset.value.split("x"); });
+    w.oninput = h.oninput = () => { const v = `${w.value}x${h.value}`; preset.value = SIZES.some(([x]) => x === v) ? v : ""; };
+    const error2 = el("div",{className:"late",role:"alert"});
+    const label = el("form",{}, el("h3",{className:"group",textContent:"Etikett"}),
+      el("div",{className:"grid"}, el("label",{},"Grösse",preset), el("label",{},"Breite (mm)",w), el("label",{},"Höhe (mm)",h)), error2,
+      el("button",{className:"primary",textContent:"Etikettengrösse speichern"}));
+    label.onsubmit = async e => {
+      e.preventDefault(); error2.textContent = "";
+      try { const v = {breite:Number(w.value),hoehe:Number(h.value)}; await api("PUT","/api/settings/etikett",v); window.labelSize = v; render(); d.close(); say("Etikettengrösse gespeichert"); }
+      catch (x) { error2.textContent = x.message; }
+    };
+    const d = dialog("Einstellungen", true, times, label);
+    d.classList.add("settings");
+  }
+
   // ---- customers ----
   window.customers = [];
   async function loadCustomers(){
@@ -216,6 +300,7 @@ const VERSION = "2026-12-11.6";   // same value as in server.py
   function customerForm(c, onsave){
     const adresse = el("textarea",{rows:3,maxLength:300,value:c?.adresse || "",ariaLabel:"Adresse",placeholder:"Strasse, PLZ Ort"});
     const name = c ? null : el("input",{maxLength:300,required:true,placeholder:"Name des Kunden",ariaLabel:"Name des Kunden"});
+    const similar = name && similarHint(name, x => { const s = document.querySelector("dialog[open] input[type=search]"); s.value = x.name; s.dispatchEvent(new Event("input")); f.remove(); });
     const rows = el("div",{className:"stack"});
     const FIELDS = [["name","Name"],["funktion","Funktion"],["telefon","Telefon"],["email","E-Mail"]];
     const addRow = k => {
@@ -226,7 +311,7 @@ const VERSION = "2026-12-11.6";   // same value as in server.py
     };
     (c?.kontakte?.length ? c.kontakte : [null]).forEach(addRow);
     const f = el("form",{className:"entry"},
-      c ? el("b",{textContent:c.name}) : name,
+      c ? el("b",{textContent:c.name}) : name, similar,
       el("label",{},"Adresse",adresse),
       el("span",{className:"muted",textContent:"Kontaktpersonen"}), rows,
       el("div",{className:"row"}, el("button",{type:"button",textContent:"+ Kontakt",onclick:() => addRow()}), el("button",{className:"primary",textContent:c ? "Speichern" : "Kunde anlegen"})));
@@ -260,7 +345,7 @@ const VERSION = "2026-12-11.6";   // same value as in server.py
 
 
   async function delivered(o, yes){
-    try { await write("POST",`/api/orders/${o.id}/delivered`,{ausgeliefert:yes}); say(yes ? `Auftrag ${o.nr} ausgeliefert und im Archiv` : "Auslieferung zurückgenommen"); } catch {}
+    try { await write("POST",`/api/orders/${o.id}/delivered`,{ausgeliefert:yes}); say(yes ? `Auftrag ${o.nr} ${o.lieferart === "Abholung" ? "abgeholt" : "ausgeliefert"} und im Archiv` : "Auslieferung zurückgenommen"); } catch {}
   }
 
   // ---- transport planning: what goes to which customer when ----
@@ -272,10 +357,11 @@ const VERSION = "2026-12-11.6";   // same value as in server.py
     const soon = new Date(Date.now() + 14 * 864e5).toISOString().slice(0,10);
     function draw(){
       // Not yet delivered: everything in stock, plus running orders due within two weeks or already planned.
-      const list = orders.filter(o => !o.ausgeliefert && (isFinished(o) || o.transport?.datum || (o.termin && o.termin <= soon)) && (!onlyReady.checked || isFinished(o)));
+      const pickup = orders.filter(o => o.lieferart === "Abholung" && isFinished(o) && !o.ausgeliefert).sort((a,b) => (a.termin || "9999").localeCompare(b.termin || "9999"));
+      const list = orders.filter(o => !o.ausgeliefert && o.lieferart !== "Abholung" && (isFinished(o) || o.transport?.datum || (o.termin && o.termin <= soon)) && (!onlyReady.checked || isFinished(o)));
       const day = o => o.transport?.datum || o.termin || "";
       const days = [...new Set(list.map(day))].sort((a,b) => (a || "9999").localeCompare(b || "9999"));
-      box.replaceChildren(...(list.length ? [] : [el("p",{textContent:"Nichts zu planen."})]), ...days.map(d => {
+      box.replaceChildren(...(list.length || pickup.length ? [] : [el("p",{textContent:"Nichts zu planen."})]), ...days.map(d => {
         // Set order first (arrows), the rest by customer.
         const here = list.filter(o => day(o) === d).sort((a,b) => (a.transport?.pos || 999) - (b.transport?.pos || 999) || a.kunde.localeCompare(b.kunde,"de"));
         const move = async (i, step) => {
@@ -298,14 +384,17 @@ const VERSION = "2026-12-11.6";   // same value as in server.py
                 el("span",{className:o.termin && o.termin < today() ? "late" : "muted",textContent:o.termin ? "Liefertermin " + fmtDate(o.termin) : "ohne Liefertermin"})),
               o.adresse && el("div",{className:"address",textContent:o.adresse}),
               o.telefon && el("div",{textContent:"Kontakt: " + o.telefon}),
-              el("div",{className:ready ? "" : "late",textContent: ready ? "Bereit: " + o.lager.map(storageText).join(" | ") : isDone(o) ? "Lagerort fehlt noch" : "Noch in Arbeit, als Nächstes: " + NAME[nextStep(o)]}),
+              el("div",{className:ready ? "" : "late",textContent: ready ? "Bereit: " + o.lager.map(storageText).join(" | ") : isDone(o) ? "Lagerort fehlt noch" : isAway(o) ? awayText(o) : "Noch in Arbeit, als Nächstes: " + NAME[nextStep(o)]}),
               readOnly ? o.transport?.bemerkung && el("div",{textContent:"Bemerkung: " + o.transport.bemerkung}) : el("div",{className:"row noprint"}, el("label",{},"Transport am",date), el("label",{className:"grow"},"Bemerkung",note),
                 el("button",{type:"button",textContent:"Planen",onclick:async () => {
                   try { await write("POST",`/api/orders/${o.id}/transport`,{datum:date.value,bemerkung:note.value}); say("Transport geplant"); draw(); } catch {} }}),
                 ready && el("button",{type:"button",className:"ok",textContent:"Ausgeliefert",onclick:async () => { await delivered(o, true); draw(); }})),
               !readOnly && o.transport?.bemerkung && el("div",{className:"printonly",textContent:"Bemerkung: " + o.transport.bemerkung}));
           }));
-      }));
+      }), ...(pickup.length ? [el("section",{className:"tour noprint"}, el("h3",{className:"group",textContent:`Wird abgeholt · ${pickup.length}`}),
+        ...pickup.map(o => el("div",{className:"entry row"}, el("b",{className:"grow",textContent:`${o.kunde} · Auftrag ${o.nr}`}), el("span",{textContent:o.lager.map(storageText).join(" | ")}),
+          el("span",{className:"muted",textContent:o.termin ? "Termin " + fmtDate(o.termin) : "ohne Termin"}),
+          !readOnly && el("button",{type:"button",className:"ok",textContent:"Abgeholt",onclick:async () => { await delivered(o, true); draw(); }}))))] : []));
     }
     onlyReady.onchange = draw;
     const d = dialog("Transportplanung", true,
@@ -322,8 +411,8 @@ const VERSION = "2026-12-11.6";   // same value as in server.py
     const done = o.route.every(k => o.st?.[k]?.ende);
     return [
       done && me.role !== "buchhaltung" && el("button",{type:"button",className:o.lager?.length ? "" : "primary",textContent:o.lager?.length ? "Lagerung ändern" : "Lagerort erfassen",onclick:() => askStorage(o)}),
-      me.role !== "buchhaltung" && isFinished(o) && !o.ausgeliefert && el("button",{type:"button",className:"ok",textContent:"Ausgeliefert",onclick:() => delivered(o, true)}),
-      me.role !== "buchhaltung" && o.ausgeliefert && el("button",{type:"button",textContent:"Auslieferung zurücknehmen",onclick:() => delivered(o, false)}),
+      me.role !== "buchhaltung" && isFinished(o) && !o.ausgeliefert && el("button",{type:"button",className:"ok",textContent:o.lieferart === "Abholung" ? "Abgeholt" : "Ausgeliefert",onclick:() => delivered(o, true)}),
+      me.role !== "buchhaltung" && o.ausgeliefert && el("button",{type:"button",textContent:o.lieferart === "Abholung" ? "Abholung zurücknehmen" : "Auslieferung zurücknehmen",onclick:() => delivered(o, false)}),
       (me.role === "admin" || me.role === "buchhaltung") && el("a",{className:"btn",href:`/api/orders/${o.id}/times.xlsx`,textContent:"Zeiterfassung als Excel"})
     ].filter(Boolean);
   };
@@ -387,7 +476,7 @@ const VERSION = "2026-12-11.6";   // same value as in server.py
       const entries = list.map(r => {
         const line = el("tr",{className: r.void ? "muted" : ""},
           cell(r.station), cell(r.name), cell(when(r.start)), cell(r.stop ? when(r.stop) : "läuft"), cell(hours(r.void ? 0 : r.seconds), "num"),
-          cell([r.void && "verworfen", !r.void && r.seconds > 43200 && "bitte prüfen", r.edited && "korrigiert"].filter(Boolean).join(", "), r.seconds > 43200 && !r.void ? "late" : ""),
+          cell([r.void && "verworfen", !r.void && r.seconds > 43200 && "bitte prüfen", r.edited && "korrigiert", r.stop && !r.void && {pause:"automatische Pause",feierabend:"automatischer Feierabend"}[r.auto]].filter(Boolean).join(", "), r.seconds > 43200 && !r.void ? "late" : ""),
           el("td",{}, !r.void && el("button",{type:"button",textContent:"Korrigieren",onclick:() => correct(r, line)})));
         return line;
       });
@@ -575,7 +664,7 @@ const VERSION = "2026-12-11.6";   // same value as in server.py
       box.replaceChildren(
         el("div",{className:"row noprint"}, el("button",{type:"button",textContent:"← Alle Offerten",onclick:list}), title),
         el("div",{className:"stack noprint"},
-          el("div",{className:"grid"}, el("label",{},"Kunde",kunde,el("datalist",{id:"offer-kunden"}, ...window.customers.map(c => el("option",{value:c.name})))), el("label",{},"Kontaktperson",kontakt,people),
+          el("div",{className:"grid"}, el("label",{},"Kunde",kunde,el("datalist",{id:"offer-kunden"}, ...window.customers.map(c => el("option",{value:c.name}))),similarHint(kunde)), el("label",{},"Kontaktperson",kontakt,people),
             el("label",{},"Datum",input("datum",{type:"date"})), el("label",{},"Gültig bis",input("gueltig",{type:"date"}))),
           el("div",{className:"grid"}, el("label",{},"Adresse",adresse), el("label",{},"Betreff",input("betreff",{maxLength:300,placeholder:"z. B. Geländer Treppenhaus"}))),
           el("label",{},"Einleitung",area("einleitung",2)),
@@ -693,6 +782,7 @@ const VERSION = "2026-12-11.6";   // same value as in server.py
         async v => { await api("POST","/api/login",v); try { sessionStorage.removeItem("station-gesetzt"); } catch {} location.reload(); });
     }
     if (me.mustChange) return changePassword(true);
+    window.labelSize = me.etikett;
     document.body.dataset.role = me.role;
     const office = me.role === "admin" || me.role === "buero";
     document.body.classList.toggle("no-office", !office);
@@ -701,9 +791,9 @@ const VERSION = "2026-12-11.6";   // same value as in server.py
     document.getElementById("wer").value = me.name;
     const nav = (text, onclick) => el("button",{type:"button",textContent:text,onclick});
     document.getElementById("menu").append(
-      ...[(me.role === "admin" || me.role === "buchhaltung") && nav("Zeiten", showTimes), nav("Transport", showTransport), nav("Archiv", () => window.showArchive()),
+      ...[(me.role === "admin" || me.role === "buchhaltung") && nav("Zeiten", showTimes), nav("Transport", showTransport), nav("Beim Verzinker", () => window.showGalvanizer()), nav("Archiv", () => window.showArchive()),
         (office || me.role === "buchhaltung") && nav("Offerten", () => showOffers()), office && nav("Kunden", showCustomers),
-        me.role === "admin" && nav("Protokoll", showLog), me.role === "admin" && nav("Benutzer", showUsers), office && nav("Gelöschte", showDeleted)].filter(Boolean),
+        me.role === "admin" && nav("Protokoll", showLog), me.role === "admin" && nav("Benutzer", showUsers), me.role === "admin" && nav("Einstellungen", showSettings), office && nav("Gelöschte", showDeleted)].filter(Boolean),
       nav("Passwort ändern", () => changePassword(false)),
       nav("Abmelden", async () => { await api("POST","/api/logout",{}); location.reload(); }));
     applyStation();

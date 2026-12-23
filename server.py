@@ -26,6 +26,8 @@ BACKUPS = DATA / "backups"
 KEEP_DAYS = 30
 SESSION_HOURS = 12
 ITERATIONS = 600_000
+MAX_BODY = 1_000_000         # bytes per request; the largest allowed offer (200 items of 2000 characters) must fit
+MAX_LOGIN = 2_000            # nobody is signed in yet, so only what a name and a password need
 STATIONS = ["lasern", "kanten", "schweissen", "entgraten", "zusammenbauen", "grundieren", "verzinken", "bohren", "gewinde",
             "scheren", "trowalisieren", "walzen", "saegen"]
 ROLES = ["admin", "buero", "werkstatt", "buchhaltung"]
@@ -40,6 +42,7 @@ PACKAGING = ["Paletten", "Palette klein", "Verschlag", "Schachtel", "Lose", "Auf
 NEEDS_SIZE = ["Verschlag", "Auf Holz"]
 TEXT_FIELDS = ["offerte", "kunde", "beschrieb", "menge", "termin", "lasertermin", "adresse", "telefon"]   # "telefon" holds the contact person
 CONTACT_FIELDS = ["name", "funktion", "telefon", "email"]
+DELIVERY = ["Liefern", "Abholung"]
 MATERIAL_STATIONS = ["scheren", "saegen"]   # material is recorded when these are finished
 FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -52,7 +55,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-11.6"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-23.1"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
@@ -68,6 +71,8 @@ class Fail(Exception):
 def connect(path=None):
     con = sqlite3.connect(path or DB, timeout=10)
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys=ON")
+    con.execute("PRAGMA synchronous=NORMAL")   # safe together with WAL and faster
     return con
 
 
@@ -102,6 +107,7 @@ def init_db():
           adresse TEXT NOT NULL DEFAULT '', telefon TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS times(id INTEGER PRIMARY KEY, order_id TEXT NOT NULL, station TEXT NOT NULL, name TEXT NOT NULL,
           start REAL NOT NULL, stop REAL, void INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS offers(id INTEGER PRIMARY KEY, nr INTEGER NOT NULL UNIQUE, data TEXT NOT NULL);
         """)
         migrate(con)
@@ -135,6 +141,165 @@ def migrate(con):
                 con.execute("INSERT OR IGNORE INTO customers(name) VALUES(?)", (name,))
     if "edited" not in [r["name"] for r in con.execute("PRAGMA table_info(times)")]:
         con.execute("ALTER TABLE times ADD COLUMN edited INTEGER NOT NULL DEFAULT 0")
+    if "auto" not in [r["name"] for r in con.execute("PRAGMA table_info(times)")]:
+        # What ended the time automatically: "pause", "feierabend" or nothing.
+        con.execute("ALTER TABLE times ADD COLUMN auto TEXT NOT NULL DEFAULT ''")
+
+
+# ---------- settings ----------
+WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+SETTINGS = {
+    # Switched off until the admin has entered the real times. "tage": 0 = Monday; an empty "feierabend" means none on that day.
+    "automatik": {"aktiv": False, "weiter": True, "feierabend": ["17:00"] * 5 + ["", ""],
+                  "pausen": [{"von": "09:00", "bis": "09:15", "tage": [0, 1, 2, 3, 4]}, {"von": "12:00", "bis": "13:00", "tage": [0, 1, 2, 3, 4]}]},
+    "etikett": {"breite": 62, "hoehe": 100},   # label size in mm
+    "automatik_stand": None,                   # breaks and closing times up to this moment are done
+}
+
+
+def get_setting(con, key):
+    row = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return json.loads(row["value"]) if row else SETTINGS[key]
+
+
+def set_setting(con, key, value):
+    con.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (key, json.dumps(value, ensure_ascii=False)))
+
+
+def clean_automation(body):
+    def clock(value):
+        if not isinstance(value, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value):
+            raise Fail(400, "Bitte Uhrzeiten wie 12:00 angeben.")
+        return value
+    ends, breaks = body.get("feierabend"), body.get("pausen")
+    if not isinstance(ends, list) or len(ends) != 7 or not isinstance(breaks, list) or len(breaks) > 10:
+        raise Fail(400, "Ungültige Einstellungen.")
+    out = {"aktiv": bool(body.get("aktiv")), "weiter": bool(body.get("weiter")), "feierabend": [clock(t) if t else "" for t in ends], "pausen": []}
+    for b in breaks:
+        days = b.get("tage") if isinstance(b, dict) else None
+        if not isinstance(days, list) or not days or any(type(d) is not int or not 0 <= d <= 6 for d in days):
+            raise Fail(400, "Bitte bei jeder Pause mindestens einen Wochentag ankreuzen.")
+        item = {"von": clock(b.get("von")), "bis": clock(b.get("bis")), "tage": sorted(set(days))}
+        if item["von"] >= item["bis"]:
+            raise Fail(400, "Eine Pause muss nach ihrem Beginn enden.")
+        for other in out["pausen"]:
+            if set(other["tage"]) & set(item["tage"]) and item["von"] <= other["bis"] and other["von"] <= item["bis"]:
+                raise Fail(400, f"Die Pausen {other['von']}–{other['bis']} und {item['von']}–{item['bis']} überschneiden sich.")
+        out["pausen"].append(item)
+    out["pausen"].sort(key=lambda b: b["von"])
+    return out
+
+
+def clean_label(body):
+    out = {}
+    for k in ("breite", "hoehe"):
+        v = body.get(k)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 25 <= v <= 210:
+            raise Fail(400, "Etikettengrösse: zwischen 25 und 210 mm.")
+        out[k] = round(v, 1)
+    return out
+
+
+# ---------- automatic break and closing time ----------
+def automation_events(config, first, last):
+    """All breaks and closing times after "first" up to "last", in order: (moment, kind, end of the break)."""
+    out = []
+    if not config["aktiv"]:
+        return out
+    day, end = datetime.date.fromtimestamp(first), datetime.date.fromtimestamp(last)
+    def moment(clock):
+        return datetime.datetime.combine(day, datetime.time.fromisoformat(clock)).timestamp()
+    while day <= end:
+        if config["feierabend"][day.weekday()]:
+            out.append((moment(config["feierabend"][day.weekday()]), "feierabend", None))
+        out += [(moment(b["von"]), "pause", moment(b["bis"])) for b in config["pausen"] if day.weekday() in b["tage"]]
+        day += datetime.timedelta(1)
+    return sorted((e for e in out if first < e[0] <= last), key=lambda e: e[0])
+
+
+def automation_log(con, action, moment, names):
+    if names:
+        log(con, "automatik", action, f"{len(names)} " + ("Zeit" if len(names) == 1 else "Zeiten"), {"zeitpunkt": stamp(moment), "betrifft": names})
+
+
+def stop_running(con, moment, kind, until):
+    names = []
+    for row in con.execute("SELECT * FROM times WHERE stop IS NULL AND void=0 AND start<?", (moment,)).fetchall():
+        con.execute("UPDATE times SET stop=?, auto=? WHERE id=?", (moment, kind, row["id"]))
+        order = con.execute("SELECT data FROM orders WHERE id=?", (row["order_id"],)).fetchone()
+        data = json.loads(order["data"]) if order else {}
+        step = data.get("st", {}).get(row["station"], {})
+        if step.get("start") and not step.get("ende"):
+            step |= {"pause": True, "auto": kind}
+            if until:
+                step |= {"auto_bis": until, "auto_wer": row["name"]}
+            save_order(con, row["order_id"], data)
+        names.append(f"Auftrag {data.get('nr', '?')}, {STATION_NAMES.get(row['station'], row['station'])}, {row['name']}")
+    automation_log(con, "Automatische Pause" if kind == "pause" else "Automatischer Feierabend", moment, names)
+
+
+def resume_paused(con, before, closing=False):
+    """Continues what an automatic break interrupted, once the break is over.
+    closing: whatever is still waiting stays paused, because the working day is over."""
+    resumed = {}
+    for row in con.execute("""SELECT id,data FROM orders WHERE deleted=0 AND data LIKE '%"auto_bis"%'""").fetchall():
+        data, changed = json.loads(row["data"]), False
+        for station, step in data["st"].items():
+            until = step.get("auto_bis")
+            if not until or (until >= before and not closing):
+                continue
+            name, changed = step.pop("auto_wer"), True
+            del step["auto_bis"]
+            if until >= before:
+                step["auto"] = "feierabend"
+            elif station in data["route"]:
+                step["pause"] = False
+                del step["auto"]
+                con.execute("INSERT INTO times(order_id,station,name,start) VALUES(?,?,?,?)", (row["id"], station, name, until))
+                resumed.setdefault(until, []).append(f"Auftrag {data['nr']}, {STATION_NAMES[station]}, {name}")
+        if changed:
+            save_order(con, row["id"], data)
+    for until, names in sorted(resumed.items()):
+        automation_log(con, "Nach Pause automatisch weiter", until, names)
+
+
+def run_automation(con, now=None):
+    """Applies all breaks and closing times that are due. Also catches up after the server was off,
+    always with the planned time and not with the moment of catching up."""
+    now = now or time.time()
+    config, done = get_setting(con, "automatik"), get_setting(con, "automatik_stand")
+    events = automation_events(config, done, now) if done else []
+    for moment, kind, until in events:
+        resume_paused(con, moment, closing=kind == "feierabend")
+        stop_running(con, moment, kind, until if config["weiter"] else None)
+    resume_paused(con, now)
+    if events or not done:
+        set_setting(con, "automatik_stand", now)
+
+
+def stop_removed(con, login, oid, data, removed):
+    """Ends the times still running at stations that were taken out of an order."""
+    now, names = time.time(), []
+    for station in removed:
+        step = data["st"].get(station, {})
+        step.pop("auto_bis", None)
+        step.pop("auto_wer", None)
+        for row in con.execute("SELECT * FROM times WHERE order_id=? AND station=? AND stop IS NULL AND void=0", (oid, station)).fetchall():
+            con.execute("UPDATE times SET stop=? WHERE id=?", (now, row["id"]))
+            step["pause"] = True   # if the station is added again it waits for "Weiter"
+            names.append(f"{STATION_NAMES[station]}, {row['name']}")
+    if names:
+        log(con, login, "Zeit beendet (Station entfernt)", data["nr"], {"betrifft": names})
+
+
+def automation_loop():
+    while True:
+        try:
+            with LOCK, database() as con:
+                run_automation(con)
+        except Exception as e:  # keep serving, try again
+            print("Automatische Pause fehlgeschlagen:", repr(e), file=sys.stderr, flush=True)
+        time.sleep(10)
 
 
 def track_time(con, user, oid, station, action, now):
@@ -195,6 +360,22 @@ def correct_time(con, login, entry_id, body):
                                             "nachher": [stamp(start), stamp(stop) or "läuft"]})
 
 
+def time_hint(row):
+    """Remark on a recorded time, for the Excel files."""
+    if row["void"]:
+        return "verworfen, zählt nicht"
+    if not row["stop"]:
+        return "läuft noch"
+    return ", ".join(x for x in ("über 12 h, bitte prüfen" if row["stop"] - row["start"] > 43200 else "", "korrigiert" if row["edited"] else "",
+                                 {"pause": "automatische Pause", "feierabend": "automatischer Feierabend"}.get(row["auto"], "")) if x)
+
+
+def at_galvanizer(data):
+    """Sent to the galvanizer and not back yet."""
+    step = data["st"].get("verzinken", {})
+    return "verzinken" in data["route"] and bool(step.get("start")) and not step.get("ende") and bool(data.get("verzinker"))
+
+
 def finished(data):
     """All stations done and the storage recorded."""
     return bool(data.get("route")) and all_done(data) and bool(data.get("lager"))
@@ -224,7 +405,7 @@ def time_rows(con, query, status=None):
         if (status == "fertig" and not done) or (status == "laufend" and (done or r["order_id"] in deleted)):
             continue
         out.append({"finished": done, "termin": o.get("termin", ""), "lagerort": ", ".join(dict.fromkeys(x["ort"] for x in o.get("lager") or [])),
-                    "material": o.get("material") or {}, "verzinkerei": o.get("verzinkerei_offerte", ""), "ausgeliefert": (o.get("ausgeliefert") or {}).get("zeit"), "entry": r["id"], "edited": bool(r["edited"]), "id": "" if r["order_id"] in deleted else r["order_id"], "nr": o.get("nr", ""), "offerte": o.get("offerte", ""), "kunde": o.get("kunde", ""),
+                    "material": o.get("material") or {}, "verzinkerei": o.get("verzinkerei_offerte", ""), "ausgeliefert": (o.get("ausgeliefert") or {}).get("zeit"), "entry": r["id"], "edited": bool(r["edited"]), "auto": r["auto"], "id": "" if r["order_id"] in deleted else r["order_id"], "nr": o.get("nr", ""), "offerte": o.get("offerte", ""), "kunde": o.get("kunde", ""),
                     "station": STATION_NAMES.get(r["station"], r["station"]), "name": r["name"], "start": r["start"],
                     "stop": r["stop"], "seconds": (r["stop"] or time.time()) - r["start"], "void": bool(r["void"])})
     return out
@@ -327,8 +508,28 @@ def clean_fields(body):
             if not isinstance(body[key], str) or len(body[key].strip()) > 100:
                 raise Fail(400, f"{label}: höchstens 100 Zeichen.")
             out[key] = body[key].strip()
+    if "lieferart" in body:
+        if body["lieferart"] not in DELIVERY + [""]:
+            raise Fail(400, "Bitte «Liefern» oder «Abholung» wählen.")
+        out["lieferart"] = body["lieferart"]
     if "kunde" in out and not out["kunde"]:
         raise Fail(400, "Der Kunde ist Pflicht.")
+    return out
+
+
+def clean_shipping(body):
+    """Dates of the trip to the galvanizer: sent on, expected back on (optional)."""
+    out = {"versand": str(body.get("versand") or ""), "erwartet": str(body.get("erwartet") or "")}
+    for k, v in out.items():
+        try:
+            if v or k == "versand":
+                datetime.datetime.strptime(v, "%Y-%m-%d")
+        except ValueError:
+            raise Fail(400, "Bitte ein gültiges Versanddatum angeben." if k == "versand" else "Ungültiges Rückgabedatum.")
+    if out["versand"] > datetime.date.today().isoformat():
+        raise Fail(400, "Das Versanddatum liegt in der Zukunft.")
+    if out["erwartet"] and out["erwartet"] < out["versand"]:
+        raise Fail(400, "Zurück erwartet: Das Datum liegt vor dem Versand.")
     return out
 
 
@@ -563,13 +764,15 @@ def order_workbook(con, oid, data):
     rows = [[(f"Zeiterfassung Auftrag {data['nr']}", 1)], []]
     for label, value in [("Kunde", data["kunde"]), ("Offertennummer", data.get("offerte")), ("Beschrieb", data.get("beschrieb")),
                          ("Stückzahl", data.get("menge")), ("Lasertermin", ".".join(reversed(data.get("lasertermin", "").split("-")))),
-                         ("Liefertermin", date)] + [(STATION_NAMES[k], data.get(key, "")) for k, (key, _) in STATION_OPTIONS.items() if k in data["route"]]:
+                         ("Liefertermin", date), ("Auslieferung", data.get("lieferart"))] + [(STATION_NAMES[k], data.get(key, "")) for k, (key, _) in STATION_OPTIONS.items() if k in data["route"]]:
         rows.append([(label, 5), (value or "", 3)])
     for k, value in (data.get("material") or {}).items():
         rows.append([(f"Material {STATION_NAMES.get(k, k)}", 5), (material_text(value), 3)])
     for key, label in STATION_TEXTS.values():
         if data.get(key):
             rows.append([(label, 5), (data[key], 3)])
+    if "verzinken" in data["route"] and data.get("verzinker"):
+        rows.append([("Versand Verzinker", 5), (".".join(reversed(data["verzinker"]["versand"].split("-"))), 3)])
     rows += [[], [(h, 2) for h in ("Station", "Mitarbeiter", "Minuten", "Zeit (h:mm)", "Status")]]
     first = len(rows) + 1
     stations = data["route"] + [k for k in STATIONS if k not in data["route"] and any(e["station"] == k and not e["void"] for e in entries)]
@@ -579,7 +782,7 @@ def order_workbook(con, oid, data):
         value = minutes(sum((e["stop"] or time.time()) - e["start"] for e in mine))
         total += value
         step = data["st"].get(k, {})
-        status = "Fertig" if step.get("ende") else "Pausiert" if step.get("pause") else "Läuft" if step.get("start") else "Offen"
+        status = "Fertig" if step.get("ende") else "Beim Verzinker" if k == "verzinken" and at_galvanizer(data) else "Pausiert" if step.get("pause") else "Läuft" if step.get("start") else "Offen"
         n = len(rows) + 1
         rows.append([(STATION_NAMES[k], 3), (", ".join(dict.fromkeys(e["name"] for e in mine)), 3), (value, 3),
                      (value / 1440, 4, f"C{n}/1440"), (status, 3)])
@@ -595,8 +798,8 @@ def order_workbook(con, oid, data):
     for e in entries:
         detail.append([(STATION_NAMES.get(e["station"], e["station"]), 3), (e["name"], 3), (stamp(e["start"]), 3), (stamp(e["stop"]), 3),
                        (minutes((e["stop"] or time.time()) - e["start"]), 3),
-                       ("verworfen, zählt nicht" if e["void"] else "läuft noch" if not e["stop"] else "korrigiert" if e["edited"] else "", 3)])
-    return xlsx([("Übersicht", [20, 30, 11, 13, 12], rows), ("Einträge", [18, 24, 18, 18, 10, 24], detail)])
+                       (time_hint(e), 3)])
+    return xlsx([("Übersicht", [20, 30, 11, 13, 12], rows), ("Einträge", [18, 24, 18, 18, 10, 34], detail)])
 
 
 def save_order(con, oid, data):
@@ -727,13 +930,13 @@ class Handler(BaseHTTPRequestHandler):
             raise Fail(401, "Bitte anmelden.")
         return row
 
-    def body(self):
+    def body(self, limit=MAX_BODY):
         # The custom header cannot be sent by a foreign website without permission (CSRF protection).
         if self.headers.get("X-App") != "1":
             raise Fail(403, "Anfrage abgelehnt.")
         try:
             size = int(self.headers.get("Content-Length") or 0)
-            if not 0 <= size <= 20_000:
+            if not 0 <= size <= limit:
                 raise Fail(413, "Anfrage zu gross.")
             data = json.loads(self.rfile.read(size) or b"{}")
         except ValueError:
@@ -752,7 +955,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise Fail(404, "Nicht gefunden.")
                 return self.send(200, file.read_bytes(), ctype)
             if path == "/api/login" and self.command == "POST":
-                return self.login(self.body())
+                return self.login(self.body(MAX_LOGIN))
             body = self.body() if self.command in ("POST", "PUT", "PATCH", "DELETE") else {}
             with LOCK, database() as con:
                 result = self.api(con, self.user(con), path, body)
@@ -770,26 +973,29 @@ class Handler(BaseHTTPRequestHandler):
     def login(self, body):
         login, password = str(body.get("login", "")).strip().casefold()[:60], str(body.get("password", ""))[:200]
         now = time.time()
-        recent = [t for t in FAILS.get(login, []) if now - t < 900]
-        if len(recent) >= 5:
-            raise Fail(429, "Zu viele Fehlversuche. Bitte 15 Minuten warten.")
-        with database() as con:
-            user = con.execute("SELECT * FROM users WHERE login=? AND active=1", (login,)).fetchone()
-        # Hash even for unknown logins so the response time does not reveal which logins exist.
-        digest = hash_pw(password, user["salt"] if user else b"0" * 16)
-        if not user or not hmac.compare_digest(digest, user["hash"]):
-            FAILS[login] = recent + [now]
+        with LOCK, database() as con:
+            recent = [t for t in FAILS.get(login, []) if now - t < 900]
+            if len(recent) >= 5:
+                raise Fail(429, "Zu viele Fehlversuche. Bitte 15 Minuten warten.")
             if len(FAILS) > 1000:
                 FAILS.clear()
-            with LOCK, database() as con:
-                log(con, login or "-", "Anmeldung fehlgeschlagen")
-            raise Fail(401, "Name oder Passwort falsch.")
-        FAILS.pop(login, None)
+            FAILS[login] = recent + [now]   # counts as failed until proven otherwise, so parallel attempts are limited too
+            user = con.execute("SELECT * FROM users WHERE login=? AND active=1", (login,)).fetchone()
+        # Hashing is slow on purpose and must not hold the lock, otherwise every login would stop the whole workshop.
+        # Hash even for unknown logins so the response time does not reveal which logins exist.
+        digest = hash_pw(password, user["salt"] if user else b"0" * 16)
+        good = bool(user) and hmac.compare_digest(digest, user["hash"])
         token = secrets.token_urlsafe(32)
         with LOCK, database() as con:
-            con.execute("DELETE FROM sessions WHERE expires<?", (now,))
-            con.execute("INSERT INTO sessions VALUES(?,?,?)", (hashlib.sha256(token.encode()).hexdigest(), user["id"], now + SESSION_HOURS * 3600))
-            log(con, login, "Angemeldet")
+            # The account may have been blocked or given a new password in the meantime.
+            good = good and con.execute("SELECT 1 FROM users WHERE id=? AND active=1 AND hash=?", (user["id"], user["hash"])).fetchone()
+            if good:
+                FAILS.pop(login, None)
+                con.execute("DELETE FROM sessions WHERE expires<?", (now,))
+                con.execute("INSERT INTO sessions VALUES(?,?,?)", (hashlib.sha256(token.encode()).hexdigest(), user["id"], now + SESSION_HOURS * 3600))
+            log(con, login or "-", "Angemeldet" if good else "Anmeldung fehlgeschlagen")
+        if not good:
+            raise Fail(401, "Name oder Passwort falsch.")
         self.send(200, {"ok": True}, extra=[self.cookie(token, SESSION_HOURS * 3600)])
 
     def api(self, con, user, path, body):
@@ -801,7 +1007,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/me" and method == "GET":
             return 200, {"version": VERSION, "login": login, "name": user["name"], "role": user["role"], "mustChange": bool(user["must_change"]),
-                         "station": user["station"], "scanmode": user["scanmode"], "locked": allowed_stations(user) is not None,
+                         "etikett": get_setting(con, "etikett"), "station": user["station"], "scanmode": user["scanmode"], "locked": allowed_stations(user) is not None,
                          "stations": allowed_stations(user) or []}
         if path == "/api/logout" and method == "POST":
             con.execute("DELETE FROM sessions WHERE token=?", (self.token_hash(),))
@@ -823,12 +1029,13 @@ class Handler(BaseHTTPRequestHandler):
             rows = con.execute("SELECT id,data FROM orders WHERE deleted=0 ORDER BY id")
             return 200, [{"id": r["id"], **json.loads(r["data"])} for r in rows]
 
-        m = re.fullmatch(r"/api/orders/(a-[a-z0-9]{8})(/book|/restore|/storage|/material|/verzinkerei|/notiz|/delivered|/transport|/times\.xlsx)?", path)
+        m = re.fullmatch(r"/api/orders/(a-[a-z0-9]{8})(/book|/restore|/storage|/material|/verzinkerei|/versand|/notiz|/delivered|/transport|/times\.xlsx)?", path)
         if m:
             oid, sub = m.groups()
             if sub == "/book" and method == "POST":
                 if user["role"] == "buchhaltung":
                     raise Fail(403, "Die Buchhaltung kann nicht buchen.")
+                run_automation(con)
                 data = get_order(con, oid)
                 station, action = body.get("station"), body.get("action")
                 if station not in data["route"] or action not in ("start", "pause", "done", "reset"):
@@ -838,18 +1045,27 @@ class Handler(BaseHTTPRequestHandler):
                 before = data["st"].get(station, {})
                 if action == "pause" and (not before.get("start") or before.get("ende")):
                     raise Fail(400, "Diese Station läuft nicht.")
+                if action == "pause" and station == "verzinken" and at_galvanizer(data):
+                    raise Fail(400, "Der Auftrag ist beim Verzinker.")
                 now = time.time()
                 entry = {"wer": user["name"],
                          "start": None if action == "reset" else before.get("start") or int(now * 1000),
                          "ende": int(now * 1000) if action == "done" else None,
                          "pause": action == "pause"}
                 data["st"][station] = entry
+                shipped = station == "verzinken" and action == "start"
+                if shipped:
+                    # Started means sent away today. Taking back a "done" keeps the original date.
+                    data.setdefault("verzinker", {"versand": datetime.date.today().isoformat(), "erwartet": ""})
+                elif station == "verzinken" and action == "reset":
+                    data.pop("verzinker", None)
                 if not all_done(data) and data.pop("lager", None):
                     data.pop("ausgeliefert", None)
                     log(con, login, "Lagerung verworfen (Auftrag wieder offen)", data["nr"])
                 save_order(con, oid, data)
-                track_time(con, user, oid, station, action, now)
-                log(con, login, {"start": "Station gestartet", "pause": "Station pausiert", "done": "Station fertig",
+                # Away at the galvanizer nobody is working on it: no time is recorded.
+                track_time(con, user, oid, station, "pause" if shipped else action, now)
+                log(con, login, "Zum Verzinker geschickt" if shipped else {"start": "Station gestartet", "pause": "Station pausiert", "done": "Station fertig",
                                  "reset": "Station zurückgesetzt"}[action],
                     data["nr"], {"station": station, "vorher": before, "nachher": entry})
                 return 200, {"ok": True}
@@ -896,6 +1112,22 @@ class Handler(BaseHTTPRequestHandler):
                 before, data["verzinkerei_offerte"] = data.get("verzinkerei_offerte", ""), number.strip()
                 save_order(con, oid, data)
                 log(con, login, "Angebotsnummer Verzinkerei erfasst", data["nr"], {"vorher": before, "nachher": data["verzinkerei_offerte"]})
+                return 200, {"ok": True}
+            if sub == "/versand" and method == "POST":
+                data = get_order(con, oid)
+                step = data["st"].get("verzinken", {})
+                if "verzinken" not in data["route"]:
+                    raise Fail(400, "Dieser Auftrag wird nicht verzinkt.")
+                if user["role"] == "buchhaltung" or (allowed_stations(user) is not None and "verzinken" not in allowed_stations(user) and not office):
+                    raise Fail(403, "Dafür fehlt dir die Berechtigung.")
+                if step.get("ende"):
+                    raise Fail(400, "Der Auftrag ist schon vom Verzinker zurück.")
+                before, now = data.get("verzinker"), time.time()
+                data["verzinker"] = clean_shipping(body)
+                data["st"]["verzinken"] = {"wer": user["name"], "start": step.get("start") or int(now * 1000), "ende": None, "pause": False}
+                save_order(con, oid, data)
+                track_time(con, user, oid, "verzinken", "pause", now)
+                log(con, login, "Versand Verzinker geändert" if before else "Zum Verzinker geschickt", data["nr"], {"vorher": before, "nachher": data["verzinker"]})
                 return 200, {"ok": True}
             if sub in ("/delivered", "/transport") and method == "POST":
                 if user["role"] == "buchhaltung":
@@ -971,8 +1203,9 @@ class Handler(BaseHTTPRequestHandler):
                     changes["route"] = clean_route(body["route"])
                 diff = {k: [data.get(k), v] for k, v in changes.items() if data.get(k) != v}
                 if diff:
-                    nr = data["nr"]
+                    nr, removed = data["nr"], [k for k in data["route"] if k not in changes.get("route", data["route"])]
                     data |= changes
+                    stop_removed(con, login, oid, data, removed)
                     if not all_done(data):
                         data.pop("lager", None)
                     save_order(con, oid, data)
@@ -982,6 +1215,10 @@ class Handler(BaseHTTPRequestHandler):
                 return 200, {"ok": True}
             if sub is None and method == "DELETE":
                 data = get_order(con, oid)
+                for step in data["st"].values():   # a restored order must not continue a break of long ago
+                    step.pop("auto_bis", None)
+                    step.pop("auto_wer", None)
+                save_order(con, oid, data)
                 con.execute("UPDATE orders SET deleted=1 WHERE id=?", (oid,))
                 con.execute("UPDATE times SET stop=? WHERE order_id=? AND stop IS NULL", (time.time(), oid))
                 log(con, login, "Auftrag gelöscht", data["nr"], data)
@@ -1045,8 +1282,7 @@ class Handler(BaseHTTPRequestHandler):
             return csv_file("Zeiten.csv", ["Auftragsnummer", "Offertennummer", "Kunde", "Station", "Mitarbeiter", "Start", "Ende", "Stunden", "Hinweis"],
                             [[r["nr"], r["offerte"], r["kunde"], r["station"], r["name"], stamp(r["start"]), stamp(r["stop"]),
                               "" if r["void"] or not r["stop"] else f"{r['seconds'] / 3600:.2f}",
-                              "verworfen" if r["void"] else "läuft noch" if not r["stop"] else "über 12 h, bitte prüfen" if r["seconds"] > 43200
-                              else "korrigiert" if r["edited"] else ""]
+                              time_hint(r)]
                              for r in rows])
 
         m = re.fullmatch(r"/api/times/(\d+)", path)
@@ -1054,6 +1290,23 @@ class Handler(BaseHTTPRequestHandler):
             if user["role"] not in ("admin", "buchhaltung"):
                 raise Fail(403, "Zeiten korrigieren nur Admin und Buchhaltung.")
             correct_time(con, login, int(m.group(1)), body)
+            return 200, {"ok": True}
+
+        if path.startswith("/api/settings"):
+            if user["role"] != "admin":
+                raise Fail(403, "Die Einstellungen ändert nur der Admin.")
+            if path == "/api/settings" and method == "GET":
+                return 200, {k: get_setting(con, k) for k in ("automatik", "etikett")}
+            m = re.fullmatch(r"/api/settings/(automatik|etikett)", path)
+            if not m or method != "PUT":
+                raise Fail(404, "Nicht gefunden.")
+            key = m.group(1)
+            value, before = (clean_automation if key == "automatik" else clean_label)(body), get_setting(con, key)
+            if key == "automatik":
+                run_automation(con)                                  # what was due until now still follows the old times
+                set_setting(con, "automatik_stand", time.time())     # the new ones apply from now on
+            set_setting(con, key, value)
+            log(con, login, "Einstellungen geändert", "Pause und Feierabend" if key == "automatik" else "Etikett", {"vorher": before, "nachher": value})
             return 200, {"ok": True}
 
         if path.startswith("/api/users") and user["role"] != "admin":
@@ -1198,6 +1451,7 @@ def start(args):
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(args.cert, args.key)
         server.context = context
+    threading.Thread(target=automation_loop, daemon=True).start()
     threading.Thread(target=backup_loop, args=(args.backup_kopie,), daemon=True).start()
     if args.heimnetz:
         address = lan_address()
