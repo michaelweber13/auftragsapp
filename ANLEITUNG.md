@@ -63,8 +63,8 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 | Offerten schreiben | ja | ja | nein | nein (nur ansehen) |
 | Zeiten ansehen | ja (alle) | nein | nein | ja (nur fertige Aufträge) |
 | Zeiten korrigieren | ja | nein | nein | ja |
-| Transportplan ansehen | ja | ja | ja | ja |
-| Transport planen, Reihenfolge ändern | ja | ja | ja | nein (nur ansehen) |
+| Transportplan und «Ausser Haus» ansehen | ja | ja | nein | ja |
+| Transport planen, Reihenfolge ändern | ja | ja | nein | nein (nur ansehen) |
 | Zum Verzinker oder Beschichter schicken, zurückmelden | ja | ja | ja (mit dieser Station) | nein (nur ansehen) |
 | Etikett drucken | ja | ja | ja | ja |
 | Benutzer und Stationen verwalten | ja | nein | nein | nein |
@@ -126,6 +126,8 @@ Verworfene Zeiten lassen sich nicht korrigieren.
 - **Termin Verzinken und Pulverbeschichten:** Beim Erfassen steht neben diesen Stationen «Muss zum Verzinker am» bzw.
   «Muss zum Beschichter am» (freiwillig, später mit «Auftrag bearbeiten» änderbar). Der Termin steht in der Auftragsliste,
   bis der Auftrag weg ist, und wird rot, wenn er vorbei ist.
+- **Was die Werkstatt sieht:** Die Knöpfe «Ausser Haus» und «Transport» fehlen dort. Beim Auftrag steht nur, dass er gerade
+  extern ist. Termin und Versanddatum sieht, wer an der Station Verzinken bzw. Pulverbeschichten buchen darf.
 - **Ausser Haus:** Gilt für Verzinken und Pulverbeschichten (dort heissen die Knöpfe «Zum Beschichter» und «Zurück vom Beschichter»). Beim Auftrag «Zum Verzinker» drücken, Versanddatum und freiwillig «Zurück erwartet» angeben.
   Der Auftrag zeigt dann «Beim Verzinker seit …» und steht in der Liste «Ausser Haus» (Knopf oben), das älteste
   Versanddatum zuerst; überfällige sind rot. Darunter steht unter «Muss noch weg», was eingeplant ist, nach Termin. «Zurück vom Verzinker» meldet die Station fertig. Ein Scan bei einer dieser
@@ -138,7 +140,7 @@ Verworfene Zeiten lassen sich nicht korrigieren.
   Gewindeschneiden, Scheren, Trowalisieren, Walzen, Sägen. Für die Reihenfolge ab 10 die zweistellige Zahl eintippen.
 - **Optionen neben den Stationen** (immer sichtbar, eckige Kästchen, pro Station nur eines ankreuzbar):
   Kanten «K40», «K250», «K320» oder «K1000»; Schweissen «Laser»; Entgraten «Weber» oder «Von Hand» (Pflicht);
-  Walzen «Gross» oder «Klein» (Pflicht); bei Grundieren ein Feld für die Farbe. Wer eine Option ankreuzt oder
+  Walzen «Gross» oder «Klein» (Pflicht); bei Grundieren und Pulverbeschichten (RAL) ein Feld für die Farbe. Wer eine Option ankreuzt oder
   etwas einträgt, kreuzt die Station automatisch mit an. Die Wahl steht danach bei der Station,
   z. B. «Kanten (K250)», «Schweissen (Laser)», «Walzen (Gross)», und im Stunden-Excel.
 - **Lasertermin:** Beim Erfassen angeben. Er steht in der Liste, bis Lasern fertig ist, und wird rot, wenn er vorbei ist.
@@ -147,7 +149,7 @@ Verworfene Zeiten lassen sich nicht korrigieren.
 - **Ausgeliefert und Archiv:** Bei einem fertigen Auftrag (mit Lagerort) gibt es den Knopf «Ausgeliefert». Der Auftrag
   verschwindet dann aus «Fertig im Lager» und steht im Archiv (Knopf «Archiv» oben) mit Datum und Name. Mit
   «Auslieferung zurücknehmen» geht er zurück ins Lager. Beides kommt ins Protokoll.
-- **Transportplanung** (Knopf «Transport», alle Rollen): zeigt alles, was noch nicht ausgeliefert ist und
+- **Transportplanung** (Knopf «Transport», nicht für die Werkstatt): zeigt alles, was noch nicht ausgeliefert ist und
   bereit ist oder in den nächsten 14 Tagen geliefert werden muss, nach Tag gruppiert, mit Adresse, Kontakt und
   Lagerplatz. Pro Auftrag lassen sich Transportdatum und Bemerkung (Fahrzeug, Uhrzeit) festlegen und «Ausgeliefert»
   melden. Die Fahrten eines Tages sind nummeriert (1, 2, 3 …); mit ▲ und ▼ ändert man die Reihenfolge, sie wird

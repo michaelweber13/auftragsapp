@@ -1,5 +1,5 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-23.2";   // same value as in server.py
+const VERSION = "2026-12-23.3";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -791,7 +791,7 @@ const VERSION = "2026-12-23.2";   // same value as in server.py
     document.getElementById("wer").value = me.name;
     const nav = (text, onclick) => el("button",{type:"button",textContent:text,onclick});
     document.getElementById("menu").append(
-      ...[(me.role === "admin" || me.role === "buchhaltung") && nav("Zeiten", showTimes), nav("Transport", showTransport), nav("Ausser Haus", () => window.showOutside()), nav("Archiv", () => window.showArchive()),
+      ...[(me.role === "admin" || me.role === "buchhaltung") && nav("Zeiten", showTimes), me.role !== "werkstatt" && nav("Transport", showTransport), me.role !== "werkstatt" && nav("Ausser Haus", () => window.showOutside()), nav("Archiv", () => window.showArchive()),
         (office || me.role === "buchhaltung") && nav("Offerten", () => showOffers()), office && nav("Kunden", showCustomers),
         me.role === "admin" && nav("Protokoll", showLog), me.role === "admin" && nav("Benutzer", showUsers), me.role === "admin" && nav("Einstellungen", showSettings), office && nav("Gelöschte", showDeleted)].filter(Boolean),
       nav("Passwort ändern", () => changePassword(false)),

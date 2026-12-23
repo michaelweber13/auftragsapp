@@ -35,7 +35,8 @@ STATION_NAMES = dict(zip(STATIONS, ["Lasern", "Kanten", "Schweissen", "Entgraten
                                      "Gewindeschneiden", "Scheren", "Trowalisieren", "Walzen", "Sägen"]))
 STATION_OPTIONS = {"kanten": ("kanten_art", ["K40", "K250", "K320", "K1000"]), "schweissen": ("schweissen_art", ["Laser"]),
                    "entgraten": ("entgraten_art", ["Weber", "Von Hand"]), "walzen": ("walzen_art", ["Gross", "Klein"])}   # chosen per order
-STATION_TEXTS = {"grundieren": ("grundieren_farbe", "Farbe Grundieren"), "verzinken": ("verzinkerei_offerte", "Angebot Verzinkerei")}   # free text per order
+STATION_TEXTS = {"grundieren": ("grundieren_farbe", "Farbe Grundieren"), "verzinken": ("verzinkerei_offerte", "Angebot Verzinkerei"),
+                 "pulvern": ("pulver_farbe", "Farbe Pulverbeschichten")}   # free text per order
 SCANMODES = ["", "1", "2"]
 STORE_PLACES = ["Halle 1", "Halle 2", "Kleinteile H1", "Kleinteile H2", "Draussen"]
 PACKAGING = ["Paletten", "Palette klein", "Verschlag", "Schachtel", "Lose", "Auf Holz"]
@@ -57,7 +58,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-23.2"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-23.3"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
@@ -522,6 +523,20 @@ def clean_fields(body):
     if "kunde" in out and not out["kunde"]:
         raise Fail(400, "Der Kunde ist Pflicht.")
     return out
+
+
+def visible_order(user, data):
+    """What a user may see of an order: transport and trips to other companies are for the office and accounting.
+    The workshop sees that an order is away, and the dates only where the person may book, to send it on time."""
+    if user["role"] != "werkstatt":
+        return data
+    data.pop("transport", None)
+    for station, (trip, planned, _) in OUTSIDE.items():
+        if allowed_stations(user) is not None and station not in allowed_stations(user):
+            data.pop(planned, None)
+            if data.get(trip):
+                data[trip] = {"versand": "", "erwartet": ""}
+    return data
 
 
 def clean_shipping(body):
@@ -1036,7 +1051,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/orders" and method == "GET":
             rows = con.execute("SELECT id,data FROM orders WHERE deleted=0 ORDER BY id")
-            return 200, [{"id": r["id"], **json.loads(r["data"])} for r in rows]
+            return 200, [{"id": r["id"], **visible_order(user, json.loads(r["data"]))} for r in rows]
 
         m = re.fullmatch(r"/api/orders/(a-[a-z0-9]{8})(/book|/restore|/storage|/material|/verzinkerei|/versand|/notiz|/delivered|/transport|/times\.xlsx)?", path)
         if m:
@@ -1142,6 +1157,8 @@ class Handler(BaseHTTPRequestHandler):
             if sub in ("/delivered", "/transport") and method == "POST":
                 if user["role"] == "buchhaltung":
                     raise Fail(403, "Dafür fehlt dir die Berechtigung.")
+                if sub == "/transport":
+                    need_office()
                 data = get_order(con, oid)
                 if sub == "/delivered":
                     # Delivered orders go to the archive; taking it back is possible and logged too.
@@ -1236,8 +1253,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/transport-reihenfolge" and method == "POST":
             # The orders of one day in the order they are delivered.
-            if user["role"] == "buchhaltung":
-                raise Fail(403, "Dafür fehlt dir die Berechtigung.")
+            need_office()
             ids = body.get("ids")
             if not isinstance(ids, list) or not 1 <= len(ids) <= 200 or not all(isinstance(i, str) for i in ids):
                 raise Fail(400, "Ungültige Reihenfolge.")

@@ -4,7 +4,7 @@ const STATIONS = [["lasern","Lasern"],["kanten","Kanten"],["schweissen","Schweis
 // Station name as shown for one order, e.g. "Entgraten (Weber)".
 // Choices per station (one of them), free text per station, and which choices must be made.
 const OPTIONS = {kanten:["kanten_art",["K40","K250","K320","K1000"]], schweissen:["schweissen_art",["Laser"]], entgraten:["entgraten_art",["Weber","Von Hand"]], walzen:["walzen_art",["Gross","Klein"]]};
-const TEXTS = {grundieren:["grundieren_farbe","Farbe"], verzinken:["verzinkerei_offerte","Angebotsnummer Verzinkerei"]};
+const TEXTS = {grundieren:["grundieren_farbe","Farbe"], verzinken:["verzinkerei_offerte","Angebotsnummer Verzinkerei"], pulvern:["pulver_farbe","Farbe (RAL)"]};
 // Done by another company: "trip" holds when it was sent, "date" when it has to go there.
 const OUTSIDE = {verzinken:{trip:"verzinker",date:"verzinken_termin",who:"Verzinker"}, pulvern:{trip:"beschichter",date:"pulver_termin",who:"Beschichter"}};
 const REQUIRED = ["entgraten","walzen"];
@@ -46,7 +46,7 @@ const route = o => (Array.isArray(o.route) ? o.route : []).filter(k => NAME[k]);
 // Sent to the galvanizer or powder coater and not back yet.
 const isAway = (o,k) => !!OUTSIDE[k] && route(o).includes(k) && stepState(o,k) === 1 && !!o[OUTSIDE[k].trip];
 const awayAt = o => route(o).filter(k => isAway(o,k));
-const awayText = (o,k) => { const t = o[OUTSIDE[k].trip]; return `Beim ${OUTSIDE[k].who} seit ${fmtDate(t.versand)}` + (t.erwartet ? ` · zurück erwartet ${fmtDate(t.erwartet)}` : ""); };
+const awayText = (o,k) => { const t = o[OUTSIDE[k].trip]; return `Beim ${OUTSIDE[k].who}` + (t.versand ? ` seit ${fmtDate(t.versand)}` : "") + (t.erwartet ? ` · zurück erwartet ${fmtDate(t.erwartet)}` : ""); };
 const awayLate = (o,k) => { const back = o[OUTSIDE[k].trip].erwartet; return !!back && back < today(); };
 // Stations with a planned date to which the order has not been sent yet.
 const toSend = o => route(o).filter(k => OUTSIDE[k] && o[OUTSIDE[k].date] && stepState(o,k) < 2 && !isAway(o,k));
@@ -116,7 +116,7 @@ function renderList(v){
         // A hand scanner may fire while the cursor is in the search field.
         onkeydown:e => { if (e.key === "Enter" && /#a-[a-z0-9]{8}\s*$/.test(query)) { const code = query; query = e.target.value = ""; openCode(code); } }}),
       el("select",{id:"bereich",ariaLabel:"Welche Aufträge",onchange:e => { scope = e.target.value; e.target.blur(); drawResults(); }},
-        ...[["offen","Laufende"],["extern","Ausser Haus"],["fertig","Fertig im Lager"],["archiv","Archiv (ausgeliefert)"],["alle","Alle"]].map(([value,textContent]) => el("option",{value,textContent,selected:value === scope})))),
+        ...[["offen","Laufende"],["extern","Ausser Haus"],["fertig","Fertig im Lager"],["archiv","Archiv (ausgeliefert)"],["alle","Alle"]].filter(([value]) => value !== "extern" || document.body.dataset.role !== "werkstatt").map(([value,textContent]) => el("option",{value,textContent,selected:value === scope})))),
     el("div",{id:"results"}),
     el("div",{className:"row"}, downloads && el("button",{className:"office",textContent:"Alle Aufträge als Excel sichern (CSV)",onclick:exportCsv})));
   drawResults();
@@ -397,10 +397,11 @@ function renderOrder(v){
     o.lasertermin && el("div",{textContent:"Lasertermin: " + fmtDate(o.lasertermin)}),
     ...route(o).filter(k => OPTIONS[k] && (o[OPTIONS[k][0]] || REQUIRED.includes(k) || k === "kanten")).map(k => el("div",{textContent:`${NAME[k]}: ${o[OPTIONS[k][0]] || "noch nicht festgelegt"}`})),
     route(o).includes("grundieren") && el("div",{textContent:"Farbe Grundieren: " + (o.grundieren_farbe || "noch nicht festgelegt")}),
+    route(o).includes("pulvern") && el("div",{textContent:"Farbe Pulverbeschichten: " + (o.pulver_farbe || "noch nicht festgelegt")}),
     ...route(o).filter(k => MATERIAL.includes(k) && (o.material?.[k] || stepState(o,k) === 2)).map(k => el("div",{className:"row"},
       el("span",{className:"grow",textContent:`Material ${NAME[k]}: ${materialText(o.material?.[k]) || "noch nicht erfasst"}`}),
       mayBook(k) && window.askMaterial && el("button",{type:"button",textContent:"Material ändern",onclick:() => window.askMaterial(o,k)}))),
-    ...route(o).filter(k => OUTSIDE[k] && o[OUTSIDE[k].trip] && stepState(o,k) === 2).map(k => el("div",{textContent:`${OUTSIDE[k].who}: verschickt ${fmtDate(o[OUTSIDE[k].trip].versand)}, zurück ${fmtTime(o.st[k].ende)}`})),
+    ...route(o).filter(k => OUTSIDE[k] && o[OUTSIDE[k].trip] && stepState(o,k) === 2).map(k => el("div",{textContent:`${OUTSIDE[k].who}: ${o[OUTSIDE[k].trip].versand ? `verschickt ${fmtDate(o[OUTSIDE[k].trip].versand)}, ` : ""}zurück ${fmtTime(o.st[k].ende)}`})),
     route(o).includes("verzinken") && el("div",{className:"row"},
       el("span",{className:"grow",textContent:"Angebotsnummer Verzinkerei: " + (o.verzinkerei_offerte || "noch nicht erfasst")}),
       (mayBook("verzinken") || document.body.classList.contains("office-user")) && window.askGalv && el("button",{type:"button",textContent:o.verzinkerei_offerte ? "Angebotsnummer ändern" : "Angebotsnummer eingeben",onclick:() => window.askGalv(o)})),

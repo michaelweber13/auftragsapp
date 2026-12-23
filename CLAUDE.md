@@ -34,7 +34,7 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 ## Fachliche Regeln
 - Stationen in Standardreihenfolge (so von Michael gewünscht): Lasern, Kanten, Schweissen, Entgraten, Zusammenbauen, Grundieren, Verzinken, Pulverbeschichten (`pulvern`), Bohren/Senken, Gewindeschneiden, Scheren, Trowalisieren, Walzen, Sägen
 - Pro Auftrag: Kanten K40/K250/K320/K1000 (`kanten_art`), Schweissen «Laser» (`schweissen_art`), Entgraten «Weber»/«Von Hand» (`entgraten_art`),
-  Walzen «Gross»/«Klein» (`walzen_art`), Grundieren Farbe (`grundieren_farbe`), Lasertermin (`lasertermin`).
+  Walzen «Gross»/«Klein» (`walzen_art`), Grundieren Farbe (`grundieren_farbe`), Pulverbeschichten Farbe RAL (`pulver_farbe`), Lasertermin (`lasertermin`).
   Optionen beim Erfassen immer sichtbar, eckige Kästchen (nur eines pro Station); Pflicht nur bei Entgraten und Walzen
 - Offerten: Tabelle `offers` (`nr` fortlaufend, Rest als JSON in `data`: Kunde, Positionen, Rabatt, MWST 8.1 %, Status, `auftrag`);
   Admin/Büro schreiben, Buchhaltung liest; Total auf 5 Rappen gerundet; «Auftrag daraus erstellen» füllt neuen Auftrag vor
@@ -48,6 +48,7 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 - Automatische Pause/Feierabend (`run_automation`): Zeiten stellt der Admin unter «Einstellungen» ein, Standard aus. Hält laufende Zeiten zur
   eingestellten Uhrzeit an (`times.auto`), nach der Pause geht es weiter (`st.<station>.auto_bis`/`auto_wer`), nach Feierabend nicht; holt nach, wenn der Server aus war
 - Verzinken und Pulverbeschichten sind extern (`OUTSIDE` in server.py und app.js): `verzinker`/`beschichter` = {versand, erwartet}, geplanter Termin `verzinken_termin`/`pulver_termin` (freiwillig, beim Erfassen); «weg» solange die Station gestartet und nicht fertig ist; keine Zeiterfassung dabei. Reihenfolge der Stationen bleibt frei
+- «Ausser Haus» und «Transport» sehen nur Admin, Büro und Buchhaltung, die Werkstatt nicht, auch nicht über die API (`visible_order`); planen dürfen nur Admin und Büro
 - Etikett: festes Layout in `drawLabel` (app.js), Grösse in mm aus den Einstellungen, Druck über den Browser
 - Ähnliche Kunden: nur Hinweis beim Tippen (`similarNames` in app.js), nie blockieren
 - `lieferart` «Liefern»/«Abholung» im Auftrag, Pflicht beim Erfassen; ältere Aufträge ohne
