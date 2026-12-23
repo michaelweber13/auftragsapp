@@ -58,7 +58,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-23.6"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-23.7"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
@@ -112,6 +112,7 @@ def init_db():
           start REAL NOT NULL, stop REAL, void INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS offers(id INTEGER PRIMARY KEY, nr INTEGER NOT NULL UNIQUE, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS confirmations(id INTEGER PRIMARY KEY, nummer TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
         """)
         migrate(con)
 
@@ -575,12 +576,13 @@ OFFER_STATUS = ["offen", "angenommen", "abgelehnt"]
 OFFER_DEFAULTS = {"art": "positionen", "freitext": "", "gesamtpreis": None, "inkl_mwst": False}
 
 
-def clean_offer(body):
-    """An offer as typed in the offer window: customer, items or one text with a total price, VAT."""
+def clean_document(body, texts, dates):
+    """What offers and order confirmations have in common: customer, items or one text with a total price, VAT.
+    texts: further text fields with their longest length; dates: further dates."""
     def text(k, limit):
         v = body.get(k, "")
         if not isinstance(v, str) or len(v) > limit:
-            raise Fail(400, "Ein Feld der Offerte ist ungültig oder zu lang.")
+            raise Fail(400, "Ein Feld ist ungültig oder zu lang.")
         return v.strip()
     def number(v, low=0.0, high=1e9):
         try:
@@ -588,16 +590,16 @@ def clean_offer(body):
         except ValueError:
             raise Fail(400, "Menge und Preis müssen Zahlen sein.")
         if not (low <= v <= high):
-            raise Fail(400, "Eine Zahl der Offerte ist ausserhalb des erlaubten Bereichs.")
+            raise Fail(400, "Eine Zahl ist ausserhalb des erlaubten Bereichs.")
         return round(v, 4)
     def optional(v, low=0.0):
         """Left empty is not the same as 0: an item without quantity has a fixed price, without price it is only text."""
         return None if v is None or not str(v).strip() else number(v, low)
     out = {k: text(k, n) for k, n in (("kunde", 300), ("adresse", 300), ("kontakt", 300), ("betreff", 300), ("einleitung", 3000),
-                                       ("schluss", 3000), ("freitext", 10000), ("datum", 10), ("gueltig", 10), ("auftrag", 20))}
+                                       ("schluss", 3000), ("freitext", 10000), ("datum", 10), *texts, *((d, 10) for d in dates))}
     if not out["kunde"]:
         raise Fail(400, "Der Kunde ist Pflicht.")
-    for k in ("datum", "gueltig"):
+    for k in ("datum", *dates):
         if out[k] and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", out[k]):
             raise Fail(400, "Ungültiges Datum.")
     items = body.get("positionen", [])
@@ -618,10 +620,31 @@ def clean_offer(body):
     if out["art"] not in ("positionen", "pauschal") or not isinstance(out["inkl_mwst"], bool):
         raise Fail(400, "Ungültige Preisangabe.")
     out["gesamtpreis"] = optional(body.get("gesamtpreis"))
+    return out
+
+
+def clean_offer(body):
+    out = clean_document(body, [("auftrag", 20)], ["gueltig"])
     if body.get("status", "offen") not in OFFER_STATUS:
         raise Fail(400, "Ungültiger Status.")
     out["status"] = body.get("status", "offen")
     return out
+
+
+def clean_confirmation(body):
+    """An order confirmation: like an offer, with the delivery date and the numbers of the order and the offer it belongs to."""
+    out = clean_document(body, [("auftrag", 100), ("offerte", 100)], ["liefertermin"])
+    out["lieferart"] = body.get("lieferart", "")
+    if out["lieferart"] not in ("", *DELIVERY):
+        raise Fail(400, "Ungültige Auslieferung.")
+    return out
+
+
+def next_confirmation_number(con):
+    """One count for everybody, with letters so that nobody takes it for an offer: 26-AB001, 26-AB002 …"""
+    start = datetime.date.today().strftime("%y") + "-AB"
+    last = max((int(r["nummer"][len(start):]) for r in con.execute("SELECT nummer FROM confirmations WHERE nummer LIKE ?", (start + "%",))), default=0)
+    return f"{start}{last + 1:03d}"
 
 
 def offer_range(con, user, year):
@@ -1388,10 +1411,41 @@ class Handler(BaseHTTPRequestHandler):
             log(con, login, "Einstellungen geändert", "Pause und Feierabend" if key == "automatik" else "Etikett", {"vorher": before, "nachher": value})
             return 200, {"ok": True}
 
+        m = re.fullmatch(r"/api/confirmations(?:/(\d+))?", path)
+        if m:
+            # Order confirmations: office and accounting write them.
+            if user["role"] not in ("admin", "buero", "buchhaltung"):
+                raise Fail(403, "Auftragsbestätigungen sehen nur Büro, Buchhaltung und Admin.")
+            if method == "GET" and not m.group(1):
+                return 200, [{"id": r["id"], "nr": r["nummer"], **json.loads(r["data"])} for r in con.execute("SELECT * FROM confirmations ORDER BY id DESC")]
+            if method not in ("POST", "PATCH") or bool(m.group(1)) != (method == "PATCH"):
+                raise Fail(404, "Unbekannte Adresse.")
+            data = clean_confirmation(body)
+            if method == "POST":
+                nr = next_confirmation_number(con)
+                data |= {"erstellt": time.time(), "von": user["name"]}
+                cid = con.execute("INSERT INTO confirmations(nummer,data) VALUES(?,?)", (nr, json.dumps(data, ensure_ascii=False))).lastrowid
+                log(con, login, "Auftragsbestätigung erstellt", nr, {"kunde": data["kunde"], "total": offer_total(data)[2], "auftrag": data["auftrag"], "offerte": data["offerte"]})
+                diff = data
+            else:
+                row = con.execute("SELECT * FROM confirmations WHERE id=?", (int(m.group(1)),)).fetchone()
+                if not row:
+                    raise Fail(404, "Auftragsbestätigung nicht gefunden.")
+                cid, nr, old = row["id"], row["nummer"], json.loads(row["data"])
+                data = old | data
+                diff = {k: {"vorher": old.get(k), "nachher": v} for k, v in data.items() if old.get(k) != v}
+                if diff:
+                    con.execute("UPDATE confirmations SET data=? WHERE id=?", (json.dumps(data, ensure_ascii=False), cid))
+                    log(con, login, "Auftragsbestätigung geändert", nr, diff)
+            # The customer list belongs to the office; accounting does not change it.
+            if office and {"kunde", "adresse", "kontakt"} & diff.keys():
+                save_customer(con, login, data["kunde"], data["adresse"] or None, data["kontakt"])
+            return 200, {"ok": True, "id": cid, "nr": nr}
+
         if path.startswith("/api/users") and user["role"] != "admin":
             raise Fail(403, "Benutzer verwaltet nur der Admin.")
-        if not path.startswith("/api/users"):
-            need_office()
+        if not path.startswith("/api/users") and not (path == "/api/customers" and method == "GET" and user["role"] == "buchhaltung"):
+            need_office()   # accounting only reads the customers, for the order confirmations
         if path == "/api/customers" and method == "GET":
             return 200, [customer_dict(r) for r in con.execute("SELECT * FROM customers ORDER BY name COLLATE NOCASE")]
         if path == "/api/customers" and method == "POST":

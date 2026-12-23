@@ -1,5 +1,5 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-23.6";   // same value as in server.py
+const VERSION = "2026-12-23.7";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -299,7 +299,7 @@ const VERSION = "2026-12-23.6";   // same value as in server.py
   // ---- customers ----
   window.customers = [];
   async function loadCustomers(){
-    if (!me || !["admin","buero"].includes(me.role)) return;
+    if (!me || me.role === "werkstatt") return;
     try { window.customers = await api("GET","/api/customers"); } catch {}
   }
 
@@ -422,6 +422,7 @@ const VERSION = "2026-12-23.6";   // same value as in server.py
     return {
       storage: may && isDone(o) && el("button",{type:"button",className:o.lager?.length ? "" : "primary",textContent:o.lager?.length ? "Lagerung ändern" : "Lagerort erfassen",onclick:() => askStorage(o)}),
       deliver: may && isFinished(o) && !o.ausgeliefert && el("button",{type:"button",className:"ok",onclick:() => delivered(o, true)}, icon("check"), pickup ? "Abgeholt" : "Ausgeliefert"),
+      confirm: me.role !== "werkstatt" && el("button",{type:"button",title:"Auftragsbestätigung schreiben",ariaLabel:"Auftragsbestätigung schreiben",onclick:() => confirmOrder(o)}, icon("offer"), el("span",{className:"wideonly",textContent:"Auftragsbestätigung"})),
       undo: may && !!o.ausgeliefert && el("button",{type:"button",textContent:pickup ? "Abholung zurücknehmen" : "Auslieferung zurücknehmen",onclick:() => delivered(o, false)}),
       excel: (me.role === "admin" || me.role === "buchhaltung") && el("a",{className:"btn",href:`/api/orders/${o.id}/times.xlsx`,textContent:"Zeiterfassung als Excel"})
     };
@@ -566,7 +567,7 @@ const VERSION = "2026-12-23.6";   // same value as in server.py
   // Not on a phone, where the keyboard would cover half the page.
   const d_focus = input => { if (wide()) setTimeout(() => input.focus()); };
 
-  // ---- offers: office writes them, accounting reads them ----
+  // ---- offers and order confirmations: the same form, "PAPERS" holds the differences ----
   const chf = n => (Math.round(n * 100) / 100).toLocaleString("de-CH",{minimumFractionDigits:2,maximumFractionDigits:2});
   const num = v => { const n = parseFloat(String(v ?? "").replace(/['’\s]/g,"").replace(",",".")); return isFinite(n) ? n : 0; };
   const blank = v => !String(v ?? "").trim();
@@ -581,7 +582,7 @@ const VERSION = "2026-12-23.6";   // same value as in server.py
     const net = incl ? (sub - off) / (1 + rate) : sub - off, vat = net * rate;
     return {flat, incl, sub, off, net, vat, total: Math.round((net + vat) * 20) / 20};
   }
-  // The lines below the offer, on screen and on paper.
+  // The lines below the items, on screen and on paper.
   function offerTotals(o, onPaper){
     const s = offerSums(o), off = num(o.rabatt) > 0, line = (name, value) => el("div",{},name,el("span",{textContent:value}));
     const total = el("div",{className:"total"},s.incl ? "Total CHF inkl. MWST" : "Total CHF",el("span",{textContent:chf(s.total)}));
@@ -593,46 +594,121 @@ const VERSION = "2026-12-23.6";   // same value as in server.py
   }
   const OFFER_STATUS = [["offen","Offen"],["angenommen","Angenommen"],["abgelehnt","Abgelehnt"]];
   const plusDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0,10);
-  let offers = [];
+  let offers = [], confirmations = [];
+  const loadOffers = async () => { offers = await api("GET","/api/offers"); };
+  const loadConfirmations = async () => { confirmations = await api("GET","/api/confirmations"); };
+  const PAPERS = {
+    // Office writes them, accounting reads them.
+    offer: {page:"offerten", path:"/api/offers", one:"Offerte", many:"Offerten", neu:"Neue Offerte", none:"Noch keine Offerten.", miss:"Keine Offerte passt zur Suche.",
+      writers:["admin","buero"], load:loadOffers, rows:() => offers, price:0,
+      fresh:() => ({gueltig:plusDays(30),status:"offen",
+        einleitung:"Besten Dank für Ihre Anfrage. Gerne unterbreiten wir Ihnen folgendes Angebot:",
+        schluss:"Wir freuen uns auf Ihren Auftrag und stehen für Fragen gerne zur Verfügung.\nFreundliche Grüsse"}),
+      head:["Nr.","Datum","Kunde","Betreff","Total CHF","Status"],
+      cells:o => [cell(chf(offerSums(o).total),"num"), cell(OFFER_STATUS.find(([v]) => v === o.status)[1] + (o.auftrag ? ` (Auftrag ${o.auftrag})` : ""))],
+      facts:o => [o.gueltig && "Gültig bis: " + fmtDate(o.gueltig)]},
+    // Office and accounting write them: from an order, from an offer or from nothing.
+    confirmation: {page:"bestaetigungen", path:"/api/confirmations", one:"Auftragsbestätigung", many:"Auftragsbestätigungen", neu:"Neue Auftragsbestätigung", none:"Noch keine Auftragsbestätigungen.", miss:"Keine Auftragsbestätigung passt zur Suche.",
+      writers:["admin","buero","buchhaltung"], load:loadConfirmations, rows:() => confirmations, price:null,
+      fresh:() => ({liefertermin:"",lieferart:"",auftrag:"",offerte:"",
+        einleitung:"Besten Dank für Ihren Auftrag. Gerne bestätigen wir Ihnen folgende Arbeiten:",
+        schluss:"Bitte prüfen Sie die Angaben und melden Sie uns Abweichungen umgehend.\nFreundliche Grüsse"}),
+      head:["Nr.","Datum","Kunde","Betreff","Total CHF","Liefertermin","Gehört zu"],
+      cells:o => [cell(unpriced(o) ? "ohne Preis" : chf(offerSums(o).total),"num"), cell(fmtDate(o.liefertermin)), cell([o.auftrag && "Auftrag " + o.auftrag, o.offerte && "Offerte " + o.offerte].filter(Boolean).join(", "))],
+      facts:o => [o.liefertermin && (o.lieferart === "Abholung" ? "Abholtermin: " : "Liefertermin: ") + fmtDate(o.liefertermin), o.auftrag && "Auftrag: " + o.auftrag, o.offerte && "Offerte: " + o.offerte]}
+  };
+  // No price typed anywhere: the paper then shows no total of 0.00.
+  const unpriced = o => o.art === "pauschal" ? blank(o.gesamtpreis) : o.positionen.every(p => blank(p.preis));
+
+  // What an order confirmation takes over. An order brings the prices of its offer, an offer the delivery date of its order.
+  const PRICES = ["art","freitext","gesamtpreis","inkl_mwst","positionen","rabatt","mwst"];
+  function fromOrder(o){
+    const offer = o.offerte && offers.find(x => x.nr === o.offerte), menge = num(o.menge);
+    return {kunde:o.kunde, adresse:o.adresse || "", kontakt:o.telefon || "", betreff:o.beschrieb || "", liefertermin:o.termin || "", lieferart:o.lieferart || "", auftrag:String(o.nr), offerte:o.offerte || "",
+      ...(offer ? Object.fromEntries(PRICES.filter(k => k in offer).map(k => [k, offer[k]])) : {positionen:[{text:o.beschrieb || "",menge:menge || null,einheit:menge ? "Stk" : "",preis:null}]})};
+  }
+  function fromOffer(x){
+    const own = orders.filter(y => x.auftrag ? String(y.nr) === x.auftrag : y.offerte === x.nr), o = own.length === 1 ? own[0] : null;
+    return {kunde:x.kunde, adresse:x.adresse, kontakt:x.kontakt, betreff:x.betreff, liefertermin:o?.termin || "", lieferart:o?.lieferart || "", auftrag:x.auftrag || String(o?.nr || ""), offerte:x.nr,
+      ...Object.fromEntries(PRICES.filter(k => k in x).map(k => [k, x[k]]))};
+  }
+  const confirmed = (key, nr) => confirmations.filter(c => c[key] === String(nr));
+  // From an opened order or offer. If it has been confirmed already, that one can be opened instead of writing a second one.
+  async function confirmFrom(key, nr, fill){
+    try { await loadConfirmations(); await loadOffers(); } catch (x) { return say(x.message); }
+    const there = confirmed(key, nr), open = start => { d?.close(); showPapers("confirmation", start); };
+    const d = there.length ? dialog("Auftrags\u00adbestätigung", true,
+      el("div",{textContent:`Für ${key === "auftrag" ? "Auftrag" : "Offerte"} ${nr} gibt es schon ${there.length > 1 ? "Auftragsbestätigungen" : "eine Auftragsbestätigung"}.`}),
+      el("div",{className:"row"}, ...there.map(c => el("button",{type:"button",className:"primary",textContent:`${c.nr} öffnen`,onclick:() => open({old:c})})),
+        el("button",{type:"button",textContent:"Neue schreiben",onclick:() => open({fill:fill()})}))) : null;
+    if (!d) open({fill:fill()});
+  }
+  const confirmOrder = o => confirmFrom("auftrag", o.nr, () => fromOrder(o));
+
+  // «Neue Auftragsbestätigung»: choose an order or an offer, or start empty.
+  async function chooseSource(open){
+    try { await loadOffers(); } catch (x) { return say(x.message); }
+    let tab = "auftrag";
+    const search = el("input",{type:"search",placeholder:"Suchen: Nummer, Kunde, Beschrieb",ariaLabel:"Vorlage suchen",autocomplete:"off",oninput:() => draw()});
+    const tabs = el("div",{className:"tabs"}), rows = el("div");
+    const take = fill => { d.close(); open(fill); };
+    function draw(){
+      tabs.replaceChildren(...[["auftrag","Aus Auftrag"],["offerte","Aus Offerte"]].map(([k,name]) => {
+        const b = el("button",{type:"button",textContent:name,onclick:() => { tab = k; draw(); }});
+        if (k === tab) b.setAttribute("aria-current","true");
+        return b;
+      }));
+      const w = search.value.trim().toLowerCase(), order = tab === "auftrag";
+      const all = (order ? [...orders].sort((a,b) => num(b.nr) - num(a.nr)) : offers).map(x => [x, String(x.nr), x.kunde, (order ? x.beschrieb : x.betreff) || ""]);
+      const found = all.filter(([,...texts]) => !w || texts.join(" ").toLowerCase().includes(w));
+      rows.replaceChildren(found.length ? table(["Nr.","Kunde",order ? "Beschrieb" : "Betreff"], found.slice(0,50).map(([x,nr,kunde,text]) => {
+        const pick = () => take(order ? fromOrder(x) : fromOffer(x)), done = confirmed(tab, nr).map(c => c.nr);
+        return el("tr",{className:"click",tabIndex:0,onclick:pick,onkeydown:e => { if (e.key === "Enter") pick(); }}, cell(nr), cell(kunde),
+          el("td",{}, text, done.length > 0 && el("div",{className:"muted",textContent:"schon bestätigt: " + done.join(", ")})));
+      })) : el("p",{className:"muted",textContent: all.length ? "Nichts passt zur Suche." : order ? "Noch keine Aufträge." : "Noch keine Offerten."}),
+        found.length > 50 && el("p",{className:"muted",textContent:`${found.length - 50} weitere, bitte suchen.`}) || "");
+    }
+    draw();
+    const d = dialog("Vorlage wählen", true, el("button",{type:"button",textContent:"Ohne Vorlage beginnen",onclick:() => take(null)}), tabs, search, rows);
+  }
+
   window.offerTaken = async (id, nr) => {
     const o = offers.find(x => x.id === id);
     if (o) try { await api("PATCH","/api/offers/" + id,{...o,status:"angenommen",auftrag:String(nr || "")}); } catch {}
   };
 
-  async function showOffers(){
-    const readOnly = !["admin","buero"].includes(me.role);
+  // "start" opens the form right away: {old} an existing paper, {fill} a new one filled in.
+  async function showPapers(kind, start){
+    const K = PAPERS[kind], isOffer = kind === "offer", readOnly = !K.writers.includes(me.role), load = K.load;
     const box = el("div",{className:"stackwide"});
-    page("offerten", "", box);
-    const load = async () => { offers = await api("GET","/api/offers"); };
+    page(K.page, "", box);
+    const create = () => isOffer ? edit(null) : chooseSource(fill => edit(null, fill));
 
     async function list(){
       if (!leave()) return;
       await load();
-      const search = el("input",{type:"search",className:"grow",placeholder:"Suchen: Nummer, Kunde, Betreff",ariaLabel:"Offerten durchsuchen"});
+      const search = el("input",{type:"search",className:"grow",placeholder:"Suchen: Nummer, Kunde, Betreff",ariaLabel:K.many + " durchsuchen"});
       const status = select("Status", [["","Alle"], ...OFFER_STATUS], "");
       const rows = el("div");
       const draw = () => {
         const w = search.value.trim().toLowerCase();
-        const found = offers.filter(o => (!status.value || o.status === status.value) && (!w || [o.nr, o.kunde, o.betreff, o.auftrag].join(" ").toLowerCase().includes(w)));
-        rows.replaceChildren(found.length ? table(["Nr.","Datum","Kunde","Betreff","Total CHF","Status"], found.map(o => {
+        const found = K.rows().filter(o => (!status.value || o.status === status.value) && (!w || [o.nr, o.kunde, o.betreff, o.auftrag, o.offerte].join(" ").toLowerCase().includes(w)));
+        rows.replaceChildren(found.length ? table(K.head, found.map(o => {
           const tr = el("tr",{className:"click",tabIndex:0,onclick:() => edit(o),onkeydown:e => { if (e.key === "Enter") edit(o); }},
-            cell(String(o.nr)), cell(fmtDate(o.datum)), cell(o.kunde), cell(o.betreff), cell(chf(offerSums(o).total),"num"),
-            cell(OFFER_STATUS.find(([v]) => v === o.status)[1] + (o.auftrag ? ` (Auftrag ${o.auftrag})` : "")));
+            cell(String(o.nr)), cell(fmtDate(o.datum)), cell(o.kunde), cell(o.betreff), ...K.cells(o));
           return tr;
-        })) : el("p",{textContent: offers.length ? "Keine Offerte passt zur Suche." : "Noch keine Offerten."}));
+        })) : el("p",{textContent: K.rows().length ? K.miss : K.none}));
       };
       search.oninput = status.onchange = draw;
-      box.replaceChildren(el("div",{className:"row"}, el("h1",{className:"grow",textContent:"Offerten"}), !readOnly && el("button",{type:"button",className:"primary",onclick:() => edit(null)}, icon("plus"), "Neue Offerte")),
-        el("div",{className:"row"}, search, status), el("div",{className:"card flat"}, rows));
+      box.replaceChildren(el("div",{className:"row"}, el("h1",{className:"grow",textContent:K.many}), !readOnly && el("button",{type:"button",className:"primary",onclick:create}, icon("plus"), K.neu)),
+        el("div",{className:"row"}, search, isOffer && status), el("div",{className:"card flat"}, rows));
       draw();
     }
 
-    function edit(old){
-      const o = structuredClone(old || {kunde:"",adresse:"",kontakt:"",betreff:"",datum:today(),gueltig:plusDays(30),status:"offen",rabatt:0,mwst:8.1,
-        einleitung:"Besten Dank für Ihre Anfrage. Gerne unterbreiten wir Ihnen folgendes Angebot:",
-        schluss:"Wir freuen uns auf Ihren Auftrag und stehen für Fragen gerne zur Verfügung.\nFreundliche Grüsse",
-        art:"positionen",freitext:"",gesamtpreis:null,inkl_mwst:false,positionen:[]});
-      const newLine = () => ({text:"",menge:1,einheit:"Stk",preis:0});
+    function edit(old, fill){
+      const o = structuredClone(old || {kunde:"",adresse:"",kontakt:"",betreff:"",datum:today(),rabatt:0,mwst:8.1,
+        art:"positionen",freitext:"",gesamtpreis:null,inkl_mwst:false,positionen:[],...K.fresh(),...fill});
+      const newLine = () => ({text:"",menge:1,einheit:"Stk",preis:K.price});
       o.art ||= "positionen";
       if (!o.positionen.length && !readOnly) o.positionen.push(newLine());
       const input = (key, props) => el("input",{value:o[key] ?? "",disabled:readOnly,oninput:e => { o[key] = e.target.value; sums(); },...props});
@@ -649,6 +725,7 @@ const VERSION = "2026-12-23.6";   // same value as in server.py
         if (!kontakt.value.trim() && c.kontakte[0]) kontakt.value = o.kontakt = contactText(c.kontakte[0]);
       });
       const lines = el("tbody"), totals = el("div",{className:"totals"});
+      const priceless = el("div",{className:"late",textContent:"Noch kein Preis eingetragen. So gedruckt steht kein Total auf dem Papier.",hidden:true});
       function sums(){
         let nr = 0;
         lines.querySelectorAll("tr").forEach((tr,i) => {
@@ -657,6 +734,7 @@ const VERSION = "2026-12-23.6";   // same value as in server.py
           tr.querySelector("td.amount").textContent = amountText(p);
         });
         totals.replaceChildren(...offerTotals(o));
+        priceless.hidden = isOffer || !unpriced(o);
         paper();
       }
       function drawLines(){
@@ -673,16 +751,16 @@ const VERSION = "2026-12-23.6";   // same value as in server.py
         }));
         sums();
       }
-      // The printed offer; leaves room at the top for the company letterhead.
+      // The printed paper; leaves room at the top for the company letterhead.
       const sheet = el("div",{className:"paper printonly"});
       function paper(){
         let nr = 0;
         const flat = o.art === "pauschal";
-        sheet.replaceChildren(
+        sheet.replaceChildren(...[
           el("div",{className:"letterhead"}),
           el("div",{className:"to address",textContent:[o.kunde, o.kontakt && "z. Hd. " + o.kontakt.split(" · ")[0], o.adresse].filter(Boolean).join("\n")}),
-          el("h2",{textContent:`Offerte ${old?.nr || ""}`}),
-          el("div",{className:"facts"}, el("span",{textContent:"Datum: " + fmtDate(o.datum)}), o.gueltig && el("span",{textContent:"Gültig bis: " + fmtDate(o.gueltig)}), el("span",{textContent:"Bearbeitet von: " + (o.von || me.name)})),
+          el("h2",{textContent:`${K.one} ${old?.nr || ""}`}),
+          el("div",{className:"facts"}, el("span",{textContent:"Datum: " + fmtDate(o.datum)}), ...K.facts(o).filter(Boolean).map(textContent => el("span",{textContent})), el("span",{textContent:"Bearbeitet von: " + (o.von || me.name)})),
           o.betreff && el("p",{}, el("b",{textContent:o.betreff})),
           o.einleitung && el("p",{className:"address",textContent:o.einleitung}),
           flat ? el("p",{className:"address",textContent:o.freitext || ""}) :
@@ -691,31 +769,36 @@ const VERSION = "2026-12-23.6";   // same value as in server.py
               cell(blank(p.menge) ? "" : String(num(p.menge)),"num"), cell(blank(p.menge) ? "" : p.einheit),
               cell(blank(p.menge) || blank(p.preis) ? "" : chf(num(p.preis)),"num"), cell(amountText(p),"num"))))),
           // A text without any price stays without a total of 0.00.
-          !(flat && blank(o.gesamtpreis)) && el("div",{className:"totals"}, ...offerTotals(o, true)),
-          o.schluss && el("p",{className:"address",textContent:o.schluss}));
+          !(unpriced(o) && (flat || !isOffer)) && el("div",{className:"totals"}, ...offerTotals(o, true)),
+          o.schluss && el("p",{className:"address",textContent:o.schluss})].filter(Boolean));
       }
       const error = el("div",{className:"late",role:"alert"});
       async function save(quiet){
         error.textContent = "";
         if (!o.kunde.trim()) { error.textContent = "Der Kunde ist Pflicht."; kunde.focus(); return null; }
         try {
-          const r = old ? await api("PATCH","/api/offers/" + old.id, o) : await api("POST","/api/offers", o);
+          const r = old ? await api("PATCH",`${K.path}/${old.id}`, o) : await api("POST",K.path, o);
           await load(); await loadCustomers();
-          old = offers.find(x => x.id === r.id); Object.assign(o, structuredClone(old));
-          dirty = false; title.textContent = `Offerte ${old.nr}`; take.hidden = readOnly; paper();
-          if (!quiet) say(`Offerte ${old.nr} gespeichert`);
+          old = K.rows().find(x => x.id === r.id); Object.assign(o, structuredClone(old));
+          dirty = false; title.textContent = `${K.one} ${old.nr}`; take.hidden = !isOffer || readOnly; confirmIt.hidden = !isOffer; paper();
+          if (!quiet) say(`${K.one} ${old.nr} gespeichert`);
           return old;
         } catch (x) { error.textContent = x.message; return null; }
       }
-      const title = el("h1",{className:"grow",textContent:old ? `Offerte ${old.nr}` : "Neue Offerte"});
-      const take = el("button",{type:"button",hidden:!old || readOnly,textContent:"Auftrag daraus erstellen",onclick:async () => {
+      const title = el("h1",{className:"grow",textContent:old ? `${K.one} ${old.nr}` : K.neu});
+      const take = el("button",{type:"button",hidden:!isOffer || !old || readOnly,textContent:"Auftrag daraus erstellen",onclick:async () => {
         const saved = await save(true); if (!saved) return;
         window.newOrderFrom({offerId:saved.id, offerte:String(saved.nr), kunde:saved.kunde, adresse:saved.adresse, telefon:saved.kontakt, beschrieb:saved.betreff,
           menge: saved.art !== "pauschal" && saved.positionen.length === 1 && num(saved.positionen[0].menge) >= 1 ? String(Math.round(num(saved.positionen[0].menge))) : ""});
       }});
+      // Accounting may not change the offer, but may confirm it.
+      const confirmIt = el("button",{type:"button",hidden:!isOffer || !old,textContent:"Auftragsbestätigung daraus erstellen",onclick:async () => {
+        const saved = readOnly ? old : await save(true); if (!saved) return;
+        confirmFrom("offerte", saved.nr, () => fromOffer(saved));
+      }});
       // Items with prices, or one text with one price. Switching keeps what was typed in the other form.
-      const freitext = area("freitext",10); freitext.maxLength = 10000; freitext.ariaLabel = "Text der Offerte";
-      freitext.placeholder = "Was angeboten wird, frei geschrieben";
+      const freitext = area("freitext",10); freitext.maxLength = 10000; freitext.ariaLabel = "Text";
+      freitext.placeholder = isOffer ? "Was angeboten wird, frei geschrieben" : "Was bestätigt wird, frei geschrieben";
       const inclusive = select("MWST im Gesamtpreis", [["","exkl. MWST"],["1","inkl. MWST"]], o.inkl_mwst ? "1" : "", e => { o.inkl_mwst = !!e.target.value; sums(); });
       inclusive.disabled = readOnly;
       const asText = el("div",{className:"stackwide"}, el("label",{},"Text",freitext),
@@ -726,29 +809,32 @@ const VERSION = "2026-12-23.6";   // same value as in server.py
           el("button",{type:"button",textContent:name,onclick:() => { o.positionen.push(make()); drawLines(); lines.lastChild.querySelector("textarea").focus(); }}))),
         !readOnly && el("div",{className:"muted",textContent:"Menge leer lassen: fester Preis für die ganze Position. Menge und Preis leer lassen: nur Text."}));
       const showKind = () => { asText.hidden = o.art !== "pauschal"; asLines.hidden = !asText.hidden; };
-      const kinds = el("div",{className:"choices",role:"radiogroup",ariaLabel:"Art der Offerte"}, ...[["positionen","Positionen mit Preisen"],["pauschal","Nur Text mit Gesamtpreis"]].map(([v,name]) =>
+      const kinds = el("div",{className:"choices",role:"radiogroup",ariaLabel:"Art der Preisangabe"}, ...[["positionen","Positionen mit Preisen"],["pauschal","Nur Text mit Gesamtpreis"]].map(([v,name]) =>
         el("label",{className:"check"}, el("input",{type:"radio",name:"offer-art",value:v,checked:o.art === v,disabled:readOnly,onchange:() => { o.art = v; showKind(); sums(); }}), name)));
       showKind();
       box.replaceChildren(
-        el("div",{className:"row noprint"}, el("button",{type:"button",className:"back",onclick:list}, icon("left"), "Offerten"), title),
+        el("div",{className:"row noprint"}, el("button",{type:"button",className:"back",onclick:list}, icon("left"), K.many), title),
         el("div",{className:"card noprint" + (readOnly ? "" : " guard")},
           el("div",{className:"grid"}, el("label",{},"Kunde",kunde,el("datalist",{id:"offer-kunden"}, ...window.customers.map(c => el("option",{value:c.name}))),similarHint(kunde)), el("label",{},"Kontaktperson",kontakt,people),
-            el("label",{},"Datum",input("datum",{type:"date"})), el("label",{},"Gültig bis",input("gueltig",{type:"date"}))),
+            el("label",{},"Datum",input("datum",{type:"date"})), isOffer ? el("label",{},"Gültig bis",input("gueltig",{type:"date"})) : el("label",{},"Liefertermin",input("liefertermin",{type:"date"}))),
+          !isOffer && el("div",{className:"grid"}, el("label",{},"Auftragsnummer",input("auftrag",{maxLength:100,autocomplete:"off"})), el("label",{},"Offertennummer",input("offerte",{maxLength:100,autocomplete:"off"})),
+            el("label",{},"Auslieferung",select("Auslieferung", [["","–"],["Liefern","Liefern"],["Abholung","Abholung"]], o.lieferart, e => { o.lieferart = e.target.value; paper(); }))),
           el("div",{className:"grid"}, el("label",{},"Adresse",adresse), el("label",{},"Betreff",input("betreff",{maxLength:300,placeholder:"z. B. Geländer Treppenhaus"}))),
           el("label",{},"Einleitung",area("einleitung",2)),
           kinds, asText, asLines,
-          el("div",{className:"row"}, el("label",{},"Rabatt %",input("rabatt",{inputMode:"decimal",className:"num"})), el("label",{},"MWST %",input("mwst",{inputMode:"decimal",className:"num"})), el("div",{className:"grow"}), totals),
+          el("div",{className:"row"}, el("label",{},"Rabatt %",input("rabatt",{inputMode:"decimal",className:"num"})), el("label",{},"MWST %",input("mwst",{inputMode:"decimal",className:"num"})), el("div",{className:"grow"}), totals), priceless,
           el("label",{},"Schlusstext",area("schluss",3)),
-          el("label",{},"Status",(() => { const s = select("Status", OFFER_STATUS, o.status, e => { o.status = e.target.value; }); s.disabled = readOnly; return s; })()),
-          old?.auftrag && el("div",{textContent:`Daraus erstellt: Auftrag ${old.auftrag}`}),
+          isOffer && el("label",{},"Status",(() => { const s = select("Status", OFFER_STATUS, o.status, e => { o.status = e.target.value; }); s.disabled = readOnly; return s; })()),
+          isOffer && old?.auftrag && el("div",{textContent:`Daraus erstellt: Auftrag ${old.auftrag}`}),
           error,
           el("div",{className:"row"}, !readOnly && el("button",{type:"button",className:"primary",textContent:"Speichern",onclick:() => save()}),
-            el("button",{type:"button",textContent:"Drucken / PDF",onclick:async () => { if (!readOnly && !(await save(true))) return; print(); }}), take)),
+            el("button",{type:"button",textContent:"Drucken / PDF",onclick:async () => { if (!readOnly && !(await save(true))) return; print(); }}), take, confirmIt)),
         sheet);
       drawLines();
-      if (!readOnly) kunde.focus();
+      if (!readOnly && !old && !fill) kunde.focus();
     }
-    list();
+    if (!start) return list();
+    edit(start.old || null, start.fill);
   }
 
   async function showLog(){
@@ -862,7 +948,7 @@ const VERSION = "2026-12-23.6";   // same value as in server.py
     const admin = me.role === "admin", books = me.role === "buchhaltung";
     const manage = [admin && nav("benutzer","person","Benutzer",showUsers), admin && nav("einstellungen","gear","Einstellungen",showSettings), admin && nav("protokoll","log","Protokoll",showLog), office && nav("geloescht","trash","Gelöschte Aufträge",showDeleted)].filter(Boolean);
     document.getElementById("menu").append(...[nav("auftraege","list","Aufträge",() => go("list")),
-      (office || books) && nav("offerten","offer","Offerten",showOffers), office && nav("kunden","person","Kunden",showCustomers),
+      (office || books) && nav("offerten","offer","Offerten",() => showPapers("offer")), (office || books) && nav("bestaetigungen","check","Auftrags\u00adbestätigungen",() => showPapers("confirmation")), office && nav("kunden","person","Kunden",showCustomers),
       (office || books) && nav("transport","truck","Transport",showTransport), (admin || books) && nav("zeiten","clock","Zeiten",showTimes),
       ...(manage.length > 1 ? [el("details",{id:"verwaltung",open:!wide()}, el("summary",{className:"nav"}, icon("gear"), "Verwaltung", icon("down")), ...manage)] : manage)].filter(Boolean));
     document.getElementById("account").append(
