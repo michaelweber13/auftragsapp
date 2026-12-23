@@ -3,6 +3,19 @@
 Braucht nur Python 3.10 oder neuer. Unter Windows `python` statt `python3` schreiben.
 Alle Befehle im Ordner `auftragsapp` ausführen.
 
+## So ist die App aufgebaut
+- **Am PC** steht das Menü links: Aufträge, Offerten, Kunden, Transport, Zeiten und «Verwaltung» (Benutzer, Einstellungen,
+  Protokoll, Gelöschte Aufträge). Jede Person sieht nur, was ihre Rolle erlaubt. Unten im Menü: Hell/Dunkel, Passwort, Abmelden.
+- **Am Handy** ist unten eine Leiste mit «Aufträge», «Scannen» und «Mehr» (das ganze Menü).
+- **Aufträge** hat vier Listen: Laufend, Ausser Haus, Fertig im Lager, Archiv. Die laufenden sind nach Termin gruppiert:
+  Überfällig, Diese und nächste Woche, Später. Express steht in jeder Gruppe zuoberst. Fehlt nach der letzten Station der Lagerort, steht der Auftrag ganz oben.
+- Der Balken zeigt die Stationen: grün fertig, gelb läuft, gestrichelt ausser Haus, grau offen.
+- Ist eine **Station** gewählt, heissen die Gruppen «Jetzt hier», «Kommt noch» und «Hier erledigt» (zum Aufklappen).
+- **Suche:** ein Feld für alles, es sucht auch im Lager und im Archiv. Der Handscanner funktioniert auf jeder Seite.
+  Eine eingetippte Auftragsnummer mit Enter öffnet den Auftrag, gebucht wird nur beim Scannen des QR-Codes.
+- **Im Auftrag** steht zuoberst, was jetzt zu tun ist. Andere Stationen bucht man unter «Stationen» mit einem Klick auf die Zeile.
+- Wer eine Seite mit nicht gespeicherten Eingaben (Auftrag, Offerte) verlässt, wird vorher gefragt.
+
 ## 1. Auf dem eigenen PC ausprobieren
     python3 server.py scanner-laden      # einmalig, braucht Internet (für den Kamera-Scanner)
     python3 server.py start --test
@@ -13,16 +26,16 @@ Beim ersten Start erscheint das Passwort für `admin`. Dann http://127.0.0.1:808
 Nur zu Hause und mit Testdaten: Die Verbindung ist **nicht verschlüsselt**, wer im selben WLAN ist,
 könnte Passwörter mitlesen. Nie in öffentlichen oder Gäste-WLANs, keine Portweiterleitung im Router.
 
-    python3 server.py scanner-laden      # einmalig, sonst erkennt «QR-Code fotografieren» nichts
+    python3 server.py scanner-laden      # einmalig, sonst erkennt «Scannen» nichts
     python3 server.py start --heimnetz
 
 1. Das Fenster zeigt eine Adresse wie `http://192.168.1.23:8080`.
 2. Fragt die Firewall, den Zugriff für **private Netzwerke** erlauben.
 3. **Auch am PC diese Adresse öffnen** (nicht 127.0.0.1), damit die QR-Codes auf dem Handy funktionieren.
 4. Handy ins gleiche WLAN, Adresse eintippen, anmelden.
-5. Am PC einen Auftrag öffnen, auf dem Handy Station wählen, «QR-Code fotografieren» und den Code am Bildschirm aufnehmen.
+5. Am PC einen Auftrag öffnen, dort «Etikett mit QR-Code» aufklappen, auf dem Handy Station wählen, «Scannen» und den Code am Bildschirm aufnehmen.
 
-Die Live-Kamera gibt es nur mit HTTPS. Ändert sich die Adresse des PCs, zeigen früher gedruckte
+Die Live-Kamera gibt es nur mit HTTPS, sonst macht «Scannen» ein Foto. Ändert sich die Adresse des PCs, zeigen früher gedruckte
 Etiketten auf die alte Adresse (in der App fotografiert funktionieren sie trotzdem).
 
 ## 2. Richtiger Betrieb mit HTTPS
@@ -44,12 +57,12 @@ Der Server muss dauerhaft laufen (Windows: Aufgabenplanung «beim Systemstart»;
 Seite öffnen. iPhone (Safari): Teilen → «Zum Home-Bildschirm». Android (Chrome): Menü → «App installieren».
 
 ## 4. Benutzer, Rollen und Stationen
-Als Admin auf «Benutzer»: Name und Passwort eingeben, Rolle und Station wählen.
+Als Admin unter «Verwaltung» auf «Benutzer», dann «Neuer Benutzer»: Name und Passwort eingeben, Rolle und Station wählen.
 Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigenes Passwort.
 
 - **Station fest:** Die Person sieht und bucht nur an dieser Station. Ändern kann das nur der Admin.
 - **Ohne Häkchen:** Die Station ist nur der Startwert nach dem Anmelden und kann gewechselt werden.
-- **Mehrere feste Stationen:** In der Benutzerliste auf die Stationen der Person klicken, «Fest zugeteilt»
+- **Mehrere feste Stationen:** In der Benutzerliste die Person aufklappen, «Stationen ändern», «Fest zugeteilt»
   ankreuzen, die Stationen ankreuzen und eine davon als «Standard» wählen. Nach dem Anmelden steht die Person
   auf der Standard-Station und kann zwischen ihren Stationen wechseln, aber nur dort buchen.
   Mit «Alle meine Stationen» sieht sie die Aufträge aller ihrer Stationen auf einmal.
@@ -79,7 +92,7 @@ Die Zeit zählt für die Person, die gestartet bzw. fortgesetzt hat. Ohne die Au
 müssen Pausen gedrückt werden, sonst läuft die Zeit weiter (auch über Nacht). «1 Scan = Fertig» erfasst keine Zeit.
 «Zurücksetzen» nimmt die Zeit aus dem Total; sie bleibt als «verworfen» sichtbar.
 
-**Automatische Pause und Feierabend** (Knopf «Einstellungen», nur Admin): Pausen mit Von, Bis und Wochentagen sowie den
+**Automatische Pause und Feierabend** («Verwaltung» → «Einstellungen», nur Admin): Pausen mit Von, Bis und Wochentagen sowie den
 Feierabend pro Wochentag eintragen und «Automatik einschalten» ankreuzen. Am Anfang ist sie ausgeschaltet.
 - Zu Beginn einer Pause werden alle laufenden Zeiten angehalten, am Ende laufen sie für dieselbe Person weiter
   (abschaltbar mit «Nach der Pause automatisch weiterlaufen lassen»).
@@ -103,7 +116,7 @@ Verworfene Zeiten lassen sich nicht korrigieren.
 
 ## Auftragsnummer, Scannen, Lagerung
 - Die Auftragsnummer wird fortlaufend vergeben (höchste bisherige Zahl + 1) und kann nicht geändert werden.
-- Bei «Auftrag bearbeiten» lassen sich auch die Stationen und ihre Reihenfolge ändern.
+- Bei «Bearbeiten» lassen sich auch die Stationen und ihre Reihenfolge ändern.
 - **Kunden:** Beim Erfassen schlägt das Feld «Kunde» bekannte Kunden vor. Wird einer gewählt, wird die
   Lieferadresse übernommen, und das Feld «Kontaktperson» schlägt die Kontakte dieses Kunden vor.
   Unter «Kunden» (Admin und Büro) lassen sich Kunden anlegen und pro Kunde mehrere Kontaktpersonen
@@ -114,22 +127,21 @@ Verworfene Zeiten lassen sich nicht korrigieren.
   Transportplanung nicht in der Tour, sondern unten unter «Wird abgeholt», sobald sie fertig sind.
 - **Material:** Wird Scheren oder Sägen als fertig gemeldet, öffnet sich ein Fenster für das verwendete Material:
   Stahl, CNS oder Alu ankreuzen, genauer beschreiben ist freiwillig («Später eintragen» geht auch, dann beim
-  Auftrag «Material ändern»). Das Material steht in der Excel-Datei der Zeiten.
+  Auftrag unter «Angaben für die Werkstatt»). Das Material steht in der Excel-Datei der Zeiten.
 - Bei der Lagerung ist die Anzahl schon auf 1 gesetzt. Als Lagerort ist «Halle 2» vorgewählt, wenn der Auftrag beim
   Kanten oder Lasern fertig wurde, sonst «Halle 1». Beides lässt sich ändern.
-- **Notizen:** Beim Erfassen kann eine erste Notiz mitgegeben werden. Danach kann jede Person beim Auftrag mit
-  «Notiz hinzufügen» weitere anfügen. Notizen bleiben mit Zeit und Name beim Auftrag stehen, auch wenn er fertig ist,
+- **Notizen:** Beim Erfassen kann eine erste Notiz mitgegeben werden. Danach kann jede Person beim Auftrag bei
+  «Notizen» mit «Hinzufügen» weitere anfügen. Notizen bleiben mit Zeit und Name beim Auftrag stehen, auch wenn er fertig ist,
   und lassen sich nicht löschen. Die neueste steht auch in der Auftragsliste und alle stehen im Stunden-Excel.
 - **Verzinken:** Direkt daneben steht immer das Feld «Angebotsnummer Verzinkerei».
   Sie lässt sich auch später beim Auftrag eingeben oder ändern.
   Sie ist über die Suche auffindbar und steht im Stunden-Excel.
-- **Termin Verzinken und Pulverbeschichten:** Beim Erfassen steht neben diesen Stationen «Muss zum Verzinker am» bzw.
-  «Muss zum Beschichter am» (freiwillig, später mit «Auftrag bearbeiten» änderbar). Der Termin steht in der Auftragsliste,
+- **Termin Verzinken und Pulverbeschichten:** Beim Erfassen steht neben diesen Stationen «Muss weg am» (freiwillig, später mit «Bearbeiten» änderbar). Der Termin steht in der Auftragsliste,
   bis der Auftrag weg ist, und wird rot, wenn er vorbei ist.
-- **Was die Werkstatt sieht:** Die Knöpfe «Ausser Haus» und «Transport» fehlen dort. Beim Auftrag steht nur, dass er gerade
+- **Was die Werkstatt sieht:** «Ausser Haus» und «Transport» fehlen dort. Beim Auftrag steht nur, dass er gerade
   extern ist. Termin und Versanddatum sieht, wer an der Station Verzinken bzw. Pulverbeschichten buchen darf.
 - **Ausser Haus:** Gilt für Verzinken und Pulverbeschichten (dort heissen die Knöpfe «Zum Beschichter» und «Zurück vom Beschichter»). Beim Auftrag «Zum Verzinker» drücken, Versanddatum und freiwillig «Zurück erwartet» angeben.
-  Der Auftrag zeigt dann «Beim Verzinker seit …» und steht in der Liste «Ausser Haus» (Knopf oben), das älteste
+  Der Auftrag zeigt dann «Beim Verzinker seit …» und steht in der Liste «Ausser Haus» (oben bei den Aufträgen), das älteste
   Versanddatum zuerst; überfällige sind rot. Darunter steht unter «Muss noch weg», was eingeplant ist, nach Termin. «Zurück vom Verzinker» meldet die Station fertig. Ein Scan bei einer dieser
   Stationen schickt den Auftrag mit dem heutigen Datum weg, der zweite meldet ihn zurück. Solange er weg ist, zählt keine Arbeitszeit.
 - **Etikett drucken:** Knopf oben beim Auftrag. Festes Layout mit Auftragsnummer, Kunde, Liefertermin, Lasertermin und QR-Code.
@@ -143,25 +155,25 @@ Verworfene Zeiten lassen sich nicht korrigieren.
   Walzen «Gross» oder «Klein» (Pflicht); bei Grundieren und Pulverbeschichten (RAL) ein Feld für die Farbe. Wer eine Option ankreuzt oder
   etwas einträgt, kreuzt die Station automatisch mit an. Die Wahl steht danach bei der Station,
   z. B. «Kanten (K250)», «Schweissen (Laser)», «Walzen (Gross)», und im Stunden-Excel.
-- **Lasertermin:** Beim Erfassen angeben. Er steht in der Liste, bis Lasern fertig ist, und wird rot, wenn er vorbei ist.
+- **Lasertermin:** Beim Erfassen angeben. Er steht im geöffneten Auftrag unter «Angaben für die Werkstatt» und auf dem Etikett.
 - Was beim Scannen passiert, stellt der Admin pro Benutzer unter «Benutzer» ein (auch für sich selbst).
 - Die Buchhaltung sieht beim Start die fertigen Aufträge, gruppiert nach Lagerort.
 - **Ausgeliefert und Archiv:** Bei einem fertigen Auftrag (mit Lagerort) gibt es den Knopf «Ausgeliefert». Der Auftrag
-  verschwindet dann aus «Fertig im Lager» und steht im Archiv (Knopf «Archiv» oben) mit Datum und Name. Mit
+  verschwindet dann aus «Fertig im Lager» und steht im Archiv (nach Monat gruppiert) mit Datum und Name. Mit
   «Auslieferung zurücknehmen» geht er zurück ins Lager. Beides kommt ins Protokoll.
-- **Transportplanung** (Knopf «Transport», nicht für die Werkstatt): zeigt alles, was noch nicht ausgeliefert ist und
+- **Transportplanung** (Menü «Transport», nicht für die Werkstatt): zeigt alles, was noch nicht ausgeliefert ist und
   bereit ist oder in den nächsten 14 Tagen geliefert werden muss, nach Tag gruppiert, mit Adresse, Kontakt und
-  Lagerplatz. Pro Auftrag lassen sich Transportdatum und Bemerkung (Fahrzeug, Uhrzeit) festlegen und «Ausgeliefert»
-  melden. Die Fahrten eines Tages sind nummeriert (1, 2, 3 …); mit ▲ und ▼ ändert man die Reihenfolge, sie wird
+  Lagerplatz. Mit «Planen» (bzw. «Ändern») lassen sich pro Auftrag Transportdatum und Bemerkung (Fahrzeug, Uhrzeit) festlegen und «Ausgeliefert»
+  melden. Die Fahrten eines Tages sind nummeriert (1, 2, 3 …); mit den Pfeilen ändert man die Reihenfolge, sie wird
   gespeichert und kommt ins Protokoll. Die Buchhaltung sieht den Plan nur an (keine Knöpfe).
   «Drucken» gibt eine Tourenliste ohne Knöpfe in dieser Reihenfolge aus.
-- **Offerten** (Knopf «Offerten»; Admin und Büro schreiben, Buchhaltung sieht sie an): «Neue Offerte», Kunde
+- **Offerten** (Menü «Offerten»; Admin und Büro schreiben, Buchhaltung sieht sie an): «Neue Offerte», Kunde
   wählen (Adresse und Kontakt werden übernommen), Betreff, Positionen mit Beschreibung, Menge, Einheit und Preis.
   Rabatt und MWST (Standard 8.1 %) lassen sich anpassen; das Total wird auf 5 Rappen gerundet. Die Nummer wird
   fortlaufend vergeben. «Drucken / PDF» gibt die Offerte als Brief aus, oben bleibt Platz für das Firmen-Briefpapier.
   «Auftrag daraus erstellen» öffnet einen neuen Auftrag mit Kunde, Adresse, Kontakt und Offertennummer;
   nach dem Speichern steht die Offerte auf «Angenommen» mit der Auftragsnummer. Alles kommt ins Protokoll.
-- **Hell / Dunkel:** Oben rechts der kleine Schalter. Die Wahl gilt für dieses Gerät.
+- **Hell / Dunkel:** Der Schalter unten im Menü, am Handy unter «Mehr». Die Wahl gilt für dieses Gerät.
 - Nach der letzten Station öffnet sich die Lager-Seite. Ohne Angabe bleibt der Auftrag bei den laufenden («Lagerort fehlt»).
 - Zeiterfassung pro Auftrag als Excel: beim Auftrag oder unter «Zeiten» (Admin und Buchhaltung).
 

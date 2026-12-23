@@ -1,5 +1,5 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-23.3";   // same value as in server.py
+const VERSION = "2026-12-23.4";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -10,8 +10,8 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
   const dark = () => (document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
   try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
   function themeButton(){
-    const b = el("button",{type:"button",id:"theme",className:"small"});
-    const show = () => { b.textContent = dark() ? "☀ Hell" : "☾ Dunkel"; b.title = b.ariaLabel = dark() ? "Zum hellen Modus wechseln" : "Zum dunklen Modus wechseln"; };
+    const b = el("button",{type:"button",id:"theme",className:"nav"});
+    const show = () => { b.replaceChildren(icon(dark() ? "sun" : "moon"), dark() ? "Heller Modus" : "Dunkler Modus"); b.title = b.ariaLabel = dark() ? "Zum hellen Modus wechseln" : "Zum dunklen Modus wechseln"; };
     b.onclick = () => { const t = dark() ? "light" : "dark"; document.documentElement.dataset.theme = t; try { localStorage.setItem("theme", t); } catch {} show(); };
     show();
     return b;
@@ -98,10 +98,9 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
 
   async function showUsers(){
     const users = await api("GET","/api/users");
-    let d;
     const error = el("div",{className:"late",role:"alert"});
     const send = async (method, path, body) => {
-      try { await api(method, path, body); d.close(); await showUsers(); }
+      try { await api(method, path, body); await showUsers(); }
       catch (x) { error.textContent = x.message; error.scrollIntoView({block:"nearest"}); }
     };
     const name = el("input",{placeholder:"Name",required:true,ariaLabel:"Name",autocomplete:"off"});
@@ -110,21 +109,24 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
     const station = select("Station", stations(), "");
     const [lock, lockLabel] = fixed(false);
     const scan = select("Beim Scannen", SCAN, "2");
-    const add = el("form",{className:"row"}, name, password, role, station, lockLabel, scan, el("button",{className:"primary",textContent:"Benutzer anlegen"}));
+    const add = el("form",{className:"userform"}, name, password, role, station, scan, lockLabel, el("button",{className:"primary",textContent:"Benutzer anlegen"}));
     add.onsubmit = e => { e.preventDefault(); send("POST","/api/users",{name:name.value,password:password.value,role:role.value,station:station.value,locked:lock.checked,scanmode:scan.value}); };
-    d = dialog("Benutzer", true, add, error, ...users.map(u => {
+    page("benutzer", "Benutzer", el("details",{className:"card"}, el("summary",{}, "Neuer Benutzer", icon("plus")), add), error, el("div",{className:"rows"}, ...users.map(u => {
       const own = u.login === me.login, patch = body => send("PATCH","/api/users/"+u.id, body);
       const editor = stationEditor(u, patch);
-      const where = el("button",{type:"button",className:"grow",title:"Stationen ändern",textContent:stationSummary(u),onclick:() => { editor.hidden = !editor.hidden; }});
+      const where = el("button",{type:"button",textContent:"Stationen ändern",onclick:() => { editor.hidden = !editor.hidden; }});
       const pw = el("input",{type:"password",placeholder:"Neues Passwort",ariaLabel:"Neues Passwort für " + u.name,autocomplete:"new-password"});
-      return el("div",{className:"entry row"},
-        el("b",{className:"grow",textContent:u.name + (u.active ? "" : " (gesperrt)")}),
-        own ? el("span",{textContent:ROLE[u.role]}) : select("Rolle von " + u.name, Object.entries(ROLE), u.role, e => patch({role:e.target.value})),
-        where, select("Beim Scannen für " + u.name, SCAN, u.scanmode, e => patch({scanmode:e.target.value})),
-        !own && pw, !own && el("button",{textContent:"Passwort setzen",onclick:() => patch({password:pw.value})}),
-        !own && el("button",{textContent: u.active ? "Sperren" : "Entsperren",onclick:() => patch({active:!u.active})}), editor);
-    }));
+      const d = el("details",{className:"fold",open:openUser === u.id}, el("summary",{}, el("b",{textContent:u.name + (u.active ? "" : " (gesperrt)")}), el("span",{textContent:ROLE[u.role]}), el("span",{className:"muted",textContent:stationSummary(u)}), icon("down")),
+        el("div",{className:"stack"}, el("div",{className:"grid"},
+          !own && el("label",{}, "Rolle", select("Rolle von " + u.name, Object.entries(ROLE), u.role, e => patch({role:e.target.value}))),
+          el("label",{}, "Beim Scannen", select("Beim Scannen für " + u.name, SCAN, u.scanmode, e => patch({scanmode:e.target.value})))),
+          el("div",{className:"row"}, where, !own && pw, !own && el("button",{type:"button",textContent:"Passwort setzen",onclick:() => patch({password:pw.value})}),
+            !own && el("button",{type:"button",textContent: u.active ? "Sperren" : "Entsperren",onclick:() => patch({active:!u.active})})), editor));
+      d.querySelector("summary").onclick = () => { openUser = d.open ? null : u.id; };
+      return d;
+    })));
   }
+  let openUser = null;
 
   // ---- storage after the last station ----
   const PLACES = ["Halle 1","Halle 2","Kleinteile H1","Kleinteile H2","Draussen"];
@@ -259,7 +261,7 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
     };
     a.pausen.forEach(addBreak);
     const times = el("form",{},
-      el("h3",{className:"group",textContent:"Pause und Feierabend"}),
+      el("h2",{textContent:"Pause und Feierabend"}),
       el("label",{className:"check"}, active, "Automatik einschalten"),
       el("span",{className:"muted",textContent:"Alle laufenden Zeiten werden zu diesen Uhrzeiten angehalten. Wer weiterarbeitet, drückt beim Auftrag «Weiter»."}),
       el("b",{textContent:"Pausen"}), list,
@@ -270,23 +272,23 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
       el("button",{className:"primary",textContent:"Pause und Feierabend speichern"}));
     times.onsubmit = async e => {
       e.preventDefault(); error.textContent = "";
-      try { await api("PUT","/api/settings/automatik",{aktiv:active.checked,weiter:on.checked,feierabend:ends.map(x => x.value),pausen:[...list.children].map(r => r.read())}); d.close(); say(active.checked ? "Gespeichert. Die Automatik ist eingeschaltet." : "Gespeichert. Die Automatik ist ausgeschaltet."); }
+      try { await api("PUT","/api/settings/automatik",{aktiv:active.checked,weiter:on.checked,feierabend:ends.map(x => x.value),pausen:[...list.children].map(r => r.read())}); say(active.checked ? "Gespeichert. Die Automatik ist eingeschaltet." : "Gespeichert. Die Automatik ist ausgeschaltet."); }
       catch (x) { error.textContent = x.message; }
     };
     const w = el("input",{type:"number",min:25,max:210,step:0.1,required:true,value:size.breite}), h = el("input",{type:"number",min:25,max:210,step:0.1,required:true,value:size.hoehe});
     const preset = select("Etikettengrösse", SIZES, SIZES.some(([v]) => v === `${size.breite}x${size.hoehe}`) ? `${size.breite}x${size.hoehe}` : "", () => { if (preset.value) [w.value, h.value] = preset.value.split("x"); });
     w.oninput = h.oninput = () => { const v = `${w.value}x${h.value}`; preset.value = SIZES.some(([x]) => x === v) ? v : ""; };
     const error2 = el("div",{className:"late",role:"alert"});
-    const label = el("form",{}, el("h3",{className:"group",textContent:"Etikett"}),
+    const label = el("form",{}, el("h2",{textContent:"Etikett"}),
       el("div",{className:"grid"}, el("label",{},"Grösse",preset), el("label",{},"Breite (mm)",w), el("label",{},"Höhe (mm)",h)), error2,
       el("button",{className:"primary",textContent:"Etikettengrösse speichern"}));
     label.onsubmit = async e => {
       e.preventDefault(); error2.textContent = "";
-      try { const v = {breite:Number(w.value),hoehe:Number(h.value)}; await api("PUT","/api/settings/etikett",v); window.labelSize = v; render(); d.close(); say("Etikettengrösse gespeichert"); }
+      try { const v = {breite:Number(w.value),hoehe:Number(h.value)}; await api("PUT","/api/settings/etikett",v); window.labelSize = v; say("Etikettengrösse gespeichert"); }
       catch (x) { error2.textContent = x.message; }
     };
-    const d = dialog("Einstellungen", true, times, label);
-    d.classList.add("settings");
+    times.className = label.className = "card";
+    page("einstellungen", "Einstellungen", times, label);
   }
 
   // ---- customers ----
@@ -300,7 +302,7 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
   function customerForm(c, onsave){
     const adresse = el("textarea",{rows:3,maxLength:300,value:c?.adresse || "",ariaLabel:"Adresse",placeholder:"Strasse, PLZ Ort"});
     const name = c ? null : el("input",{maxLength:300,required:true,placeholder:"Name des Kunden",ariaLabel:"Name des Kunden"});
-    const similar = name && similarHint(name, x => { const s = document.querySelector("dialog[open] input[type=search]"); s.value = x.name; s.dispatchEvent(new Event("input")); f.remove(); });
+    const similar = name && similarHint(name, x => { const s = document.querySelector(".page input[type=search]"); s.value = x.name; s.dispatchEvent(new Event("input")); f.closest(".card").remove(); });
     const rows = el("div",{className:"stack"});
     const FIELDS = [["name","Name"],["funktion","Funktion"],["telefon","Telefon"],["email","E-Mail"]];
     const addRow = k => {
@@ -310,8 +312,8 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
       rows.append(row);
     };
     (c?.kontakte?.length ? c.kontakte : [null]).forEach(addRow);
-    const f = el("form",{className:"entry"},
-      c ? el("b",{textContent:c.name}) : name, similar,
+    const f = el("form",{className:"stack"},
+      name, similar,
       el("label",{},"Adresse",adresse),
       el("span",{className:"muted",textContent:"Kontaktpersonen"}), rows,
       el("div",{className:"row"}, el("button",{type:"button",textContent:"+ Kontakt",onclick:() => addRow()}), el("button",{className:"primary",textContent:c ? "Speichern" : "Kunde anlegen"})));
@@ -329,18 +331,19 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
 
   async function showCustomers(){
     await loadCustomers();
-    const search = el("input",{type:"search",className:"grow",placeholder:"Kunde, Adresse oder Kontakt suchen",ariaLabel:"Kunde suchen"}), box = el("div");
+    const search = el("input",{type:"search",className:"grow",placeholder:"Kunde, Adresse oder Kontakt suchen",ariaLabel:"Kunde suchen"}), box = el("div",{className:"rows"});
     const fresh = el("div");
     const draw = () => {
       const w = search.value.trim().toLowerCase();
       const list = window.customers.filter(c => !w || [c.name, c.adresse, ...c.kontakte.map(contactText)].join(" ").toLowerCase().includes(w));
-      box.replaceChildren(...(list.length ? list.map(c => customerForm(c, draw)) : [el("p",{textContent:"Kein Kunde gefunden."})]));
+      box.replaceChildren(...(list.length ? list.map(c => el("details",{className:"fold"}, el("summary",{}, el("b",{textContent:c.name}), el("span",{className:"muted",textContent:c.adresse.split("\n").join(", ")}),
+          el("span",{className:"muted",textContent:c.kontakte.length > 1 ? `${c.kontakte.length} Kontakte` : c.kontakte.map(contactText).join()}), icon("down")), customerForm(c, draw))) : [el("p",{textContent:"Kein Kunde gefunden."})]));
     };
     search.oninput = draw;
-    dialog("Kunden", true,
-      el("div",{className:"row"}, search, el("button",{type:"button",className:"primary",textContent:"Neuer Kunde",onclick:() => fresh.replaceChildren(customerForm(null, () => { fresh.replaceChildren(); draw(); }))})),
+    page("kunden", "Kunden",
+      el("div",{className:"row"}, search, el("button",{type:"button",className:"primary",textContent:"Neuer Kunde",onclick:() => fresh.replaceChildren(el("div",{className:"card"}, el("h2",{textContent:"Neuer Kunde"}), customerForm(null, () => { fresh.replaceChildren(); draw(); })))})),
       fresh, box);
-    draw(); search.focus();
+    draw(); d_focus(search);
   }
 
 
@@ -352,69 +355,71 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
   function showTransport(){
     // Accounting sees the plan but does not change it.
     const readOnly = me.role === "buchhaltung";
-    const box = el("div"), onlyReady = el("input",{type:"checkbox"});
+    const box = el("div",{className:"stackwide"}), onlyReady = el("input",{type:"checkbox"});
     const weekday = d => new Date(d + "T12:00").toLocaleDateString("de-CH",{weekday:"short",day:"2-digit",month:"2-digit",year:"numeric"});
     const soon = new Date(Date.now() + 14 * 864e5).toISOString().slice(0,10);
+    let planning = "";   // the stop whose date and remark are open
     function draw(){
       // Not yet delivered: everything in stock, plus running orders due within two weeks or already planned.
       const pickup = orders.filter(o => o.lieferart === "Abholung" && isFinished(o) && !o.ausgeliefert).sort((a,b) => (a.termin || "9999").localeCompare(b.termin || "9999"));
       const list = orders.filter(o => !o.ausgeliefert && o.lieferart !== "Abholung" && (isFinished(o) || o.transport?.datum || (o.termin && o.termin <= soon)) && (!onlyReady.checked || isFinished(o)));
       const day = o => o.transport?.datum || o.termin || "";
       const days = [...new Set(list.map(day))].sort((a,b) => (a || "9999").localeCompare(b || "9999"));
-      box.replaceChildren(...(list.length || pickup.length ? [] : [el("p",{textContent:"Nichts zu planen."})]), ...days.map(d => {
+      const line = (o, nr, state, extra, ...buttons) => el("div",{className:"stop-line"},
+        el("span",{className:nr ? "stop" : "",textContent:nr || ""}),
+        el("div",{}, el("b",{textContent:o.kunde}), " ", el("button",{type:"button",className:"link",textContent:"Auftrag " + o.nr,onclick:() => go("order",o.id)}), o.express && el("span",{className:"tag",textContent:"EXPRESS"}),
+          o.adresse && el("div",{className:"sub",textContent:o.adresse.split("\n").join(", ")}), o.telefon && el("div",{className:"sub",textContent:o.telefon})),
+        el("div",{}, ...state), el("div",{}, ...extra), el("div",{className:"actions noprint"}, ...buttons));
+      const term = o => el("div",{className:"sub" + (o.termin && o.termin < today() ? " late" : ""),textContent:o.termin ? "Liefertermin " + fmtDate(o.termin) : "ohne Liefertermin"});
+      const stock = o => [el("b",{className:"ready",textContent:"Bereit"}), ...o.lager.map(r => el("div",{className:"sub",textContent:storageText(r)}))];
+      box.replaceChildren(...(list.length || pickup.length ? [] : [el("p",{className:"empty",textContent:"Nichts zu planen."})]), ...days.map(d => {
         // Set order first (arrows), the rest by customer.
         const here = list.filter(o => day(o) === d).sort((a,b) => (a.transport?.pos || 999) - (b.transport?.pos || 999) || a.kunde.localeCompare(b.kunde,"de"));
         const move = async (i, step) => {
           const ids = here.map(o => o.id); [ids[i], ids[i + step]] = [ids[i + step], ids[i]];
           try { await write("POST","/api/transport-reihenfolge",{ids}); draw(); } catch {}
         };
-        return el("section",{className:"tour"},
-          el("h3",{className:"group" + (d && d < today() ? " late" : ""),textContent:(d ? weekday(d) : "Ohne Datum") + (d && d < today() ? " (vorbei)" : "") + ` · ${here.length}`}),
-          ...here.map((o, i) => {
+        return el("section",{className:"group tour"},
+          el("h2",{className:d && d < today() ? "late" : "",textContent:(d ? weekday(d) : "Ohne Datum") + (d && d < today() ? ", vorbei" : "") + ` (${here.length})`}),
+          el("div",{className:"rows"}, ...here.flatMap((o, i) => {
+            const ready = isFinished(o), open = planning === o.id;
+            const state = ready ? stock(o) : [el("b",{className:"late",textContent:isDone(o) ? "Lagerort fehlt noch" : awayAt(o).length ? "Ausser Haus" : "Noch in Arbeit"}),
+              !isDone(o) && el("div",{className:"sub",textContent:awayAt(o).length ? awayAt(o).map(k => awayText(o,k)).join(" | ") : "Als Nächstes: " + NAME[nextStep(o)]})].filter(Boolean);
+            const row = line(o, String(i + 1), state, [o.transport?.bemerkung && el("div",{textContent:o.transport.bemerkung}), term(o)].filter(Boolean),
+              !readOnly && here.length > 1 && el("span",{className:"arrows"},
+                el("button",{type:"button",className:"quiet",title:"Früher liefern",ariaLabel:"Früher liefern",disabled:i === 0,onclick:() => move(i, -1)}, icon("up")),
+                el("button",{type:"button",className:"quiet",title:"Später liefern",ariaLabel:"Später liefern",disabled:i === here.length - 1,onclick:() => move(i, 1)}, icon("down"))),
+              !readOnly && el("button",{type:"button",textContent:o.transport?.datum ? "Ändern" : "Planen",ariaExpanded:String(open),onclick:() => { planning = open ? "" : o.id; draw(); }}),
+              !readOnly && ready && el("button",{type:"button",className:"ok",textContent:"Ausgeliefert",onclick:async () => { await delivered(o, true); draw(); }}));
+            if (!open || readOnly) return [row];
             const date = el("input",{type:"date",value:o.transport?.datum || "",ariaLabel:"Transportdatum"});
             const note = el("input",{value:o.transport?.bemerkung || "",maxLength:200,placeholder:"Fahrzeug, Uhrzeit, Bemerkung",ariaLabel:"Bemerkung"});
-            const ready = isFinished(o);
-            return el("div",{className:"entry stack"},
-              el("div",{className:"row"},
-                el("span",{className:"stop",textContent:String(i + 1)}),
-                el("b",{className:"grow",textContent:`${o.kunde} · Auftrag ${o.nr}`}),
-                !readOnly && here.length > 1 && el("span",{className:"arrows noprint"},
-                  el("button",{type:"button",textContent:"▲",title:"Früher liefern",ariaLabel:"Früher liefern",disabled:i === 0,onclick:() => move(i, -1)}),
-                  el("button",{type:"button",textContent:"▼",title:"Später liefern",ariaLabel:"Später liefern",disabled:i === here.length - 1,onclick:() => move(i, 1)})),
-                el("span",{className:o.termin && o.termin < today() ? "late" : "muted",textContent:o.termin ? "Liefertermin " + fmtDate(o.termin) : "ohne Liefertermin"})),
-              o.adresse && el("div",{className:"address",textContent:o.adresse}),
-              o.telefon && el("div",{textContent:"Kontakt: " + o.telefon}),
-              el("div",{className:ready ? "" : "late",textContent: ready ? "Bereit: " + o.lager.map(storageText).join(" | ") : isDone(o) ? "Lagerort fehlt noch" : awayAt(o).length ? awayAt(o).map(k => awayText(o,k)).join(" | ") : "Noch in Arbeit, als Nächstes: " + NAME[nextStep(o)]}),
-              readOnly ? o.transport?.bemerkung && el("div",{textContent:"Bemerkung: " + o.transport.bemerkung}) : el("div",{className:"row noprint"}, el("label",{},"Transport am",date), el("label",{className:"grow"},"Bemerkung",note),
-                el("button",{type:"button",textContent:"Planen",onclick:async () => {
-                  try { await write("POST",`/api/orders/${o.id}/transport`,{datum:date.value,bemerkung:note.value}); say("Transport geplant"); draw(); } catch {} }}),
-                ready && el("button",{type:"button",className:"ok",textContent:"Ausgeliefert",onclick:async () => { await delivered(o, true); draw(); }})),
-              !readOnly && o.transport?.bemerkung && el("div",{className:"printonly",textContent:"Bemerkung: " + o.transport.bemerkung}));
-          }));
-      }), ...(pickup.length ? [el("section",{className:"tour noprint"}, el("h3",{className:"group",textContent:`Wird abgeholt · ${pickup.length}`}),
-        ...pickup.map(o => el("div",{className:"entry row"}, el("b",{className:"grow",textContent:`${o.kunde} · Auftrag ${o.nr}`}), el("span",{textContent:o.lager.map(storageText).join(" | ")}),
-          el("span",{className:"muted",textContent:o.termin ? "Termin " + fmtDate(o.termin) : "ohne Termin"}),
-          !readOnly && el("button",{type:"button",className:"ok",textContent:"Abgeholt",onclick:async () => { await delivered(o, true); draw(); }}))))] : []));
+            const form = el("form",{className:"plan noprint"}, el("label",{},"Transport am",date), el("label",{className:"grow"},"Bemerkung",note), el("button",{className:"primary",textContent:"Speichern"}));
+            form.onsubmit = async e => {
+              e.preventDefault();
+              try { await write("POST",`/api/orders/${o.id}/transport`,{datum:date.value,bemerkung:note.value}); planning = ""; say("Transport geplant"); draw(); } catch {} };
+            return [row, form];
+          })));
+      }), ...(pickup.length ? [el("section",{className:"group tour noprint"}, el("h2",{textContent:`Wird abgeholt (${pickup.length})`}),
+        el("div",{className:"rows"}, ...pickup.map(o => line(o, "", stock(o), [term(o)],
+          !readOnly && el("button",{type:"button",className:"ok",textContent:"Abgeholt",onclick:async () => { await delivered(o, true); draw(); }})))))] : []));
     }
     onlyReady.onchange = draw;
-    const d = dialog("Transportplanung", true,
-      el("div",{className:"row noprint"}, el("label",{className:"check grow"}, onlyReady, "Nur Aufträge, die bereit sind"),
-        el("button",{type:"button",textContent:"Drucken",onclick:() => print()})),
-      el("span",{className:"muted noprint",textContent:"Gruppiert nach geplantem Transportdatum, sonst nach Liefertermin. Laufende Aufträge erscheinen, wenn der Liefertermin in den nächsten 14 Tagen ist."}),
-      box);
-    d.classList.add("transport");
+    page("transport", "", el("div",{className:"row"}, el("h1",{className:"grow",textContent:"Transport"}), el("label",{className:"check noprint"}, onlyReady, "Nur was bereit ist"),
+        el("button",{type:"button",className:"noprint",onclick:() => print()}, icon("print"), "Drucken")),
+      box, el("span",{className:"muted noprint",textContent:"Nach Transportdatum gruppiert, sonst nach Liefertermin. Laufende Aufträge erscheinen, wenn der Liefertermin in den nächsten 14 Tagen ist."}));
     draw();
   }
 
   window.orderButtons = o => {
-    if (!me) return [];
-    const done = o.route.every(k => o.st?.[k]?.ende);
-    return [
-      done && me.role !== "buchhaltung" && el("button",{type:"button",className:o.lager?.length ? "" : "primary",textContent:o.lager?.length ? "Lagerung ändern" : "Lagerort erfassen",onclick:() => askStorage(o)}),
-      me.role !== "buchhaltung" && isFinished(o) && !o.ausgeliefert && el("button",{type:"button",className:"ok",textContent:o.lieferart === "Abholung" ? "Abgeholt" : "Ausgeliefert",onclick:() => delivered(o, true)}),
-      me.role !== "buchhaltung" && o.ausgeliefert && el("button",{type:"button",textContent:o.lieferart === "Abholung" ? "Abholung zurücknehmen" : "Auslieferung zurücknehmen",onclick:() => delivered(o, false)}),
-      (me.role === "admin" || me.role === "buchhaltung") && el("a",{className:"btn",href:`/api/orders/${o.id}/times.xlsx`,textContent:"Zeiterfassung als Excel"})
-    ].filter(Boolean);
+    if (!me) return {};
+    const may = me.role !== "buchhaltung", pickup = o.lieferart === "Abholung";
+    return {
+      storage: may && isDone(o) && el("button",{type:"button",className:o.lager?.length ? "" : "primary",textContent:o.lager?.length ? "Lagerung ändern" : "Lagerort erfassen",onclick:() => askStorage(o)}),
+      deliver: may && isFinished(o) && !o.ausgeliefert && el("button",{type:"button",className:"ok",onclick:() => delivered(o, true)}, icon("check"), pickup ? "Abgeholt" : "Ausgeliefert"),
+      undo: may && !!o.ausgeliefert && el("button",{type:"button",textContent:pickup ? "Abholung zurücknehmen" : "Auslieferung zurücknehmen",onclick:() => delivered(o, false)}),
+      excel: (me.role === "admin" || me.role === "buchhaltung") && el("a",{className:"btn",href:`/api/orders/${o.id}/times.xlsx`,textContent:"Zeiterfassung als Excel"})
+    };
   };
 
   // ---- times, for accounting ----
@@ -524,14 +529,15 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
       try { rows = await api("GET","/api/times" + q); draw(); } catch (x) { box.textContent = x.message; }
     }
     from.onchange = to.onchange = load; search.oninput = draw;
-    dialog(accounting ? "Zeiten der fertigen Aufträge" : "Zeiten", true,
+    page("zeiten", accounting ? "Zeiten der fertigen Aufträge" : "Zeiten",
       el("div",{className:"row"}, search),
       el("div",{className:"row"}, el("label",{},"Sortieren nach",order), el("label",{},"Von",from), el("label",{},"Bis",to), status && el("label",{},"Anzeigen",status), link),
-      summary, box);
+      summary, el("div",{className:"card flat"}, box));
     d_focus(search);
     load();
   }
-  const d_focus = input => setTimeout(() => input.focus());
+  // Not on a phone, where the keyboard would cover half the page.
+  const d_focus = input => { if (wide()) setTimeout(() => input.focus()); };
 
   // ---- offers: office writes them, accounting reads them ----
   const chf = n => (Math.round(n * 100) / 100).toLocaleString("de-CH",{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -551,12 +557,12 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
 
   async function showOffers(){
     const readOnly = !["admin","buero"].includes(me.role);
-    const box = el("div",{className:"stack"});
-    const d = dialog("Offerten", true, box);
-    d.classList.add("printable","offers");
+    const box = el("div",{className:"stackwide"});
+    page("offerten", "", box);
     const load = async () => { offers = await api("GET","/api/offers"); };
 
     async function list(){
+      if (!leave()) return;
       await load();
       const search = el("input",{type:"search",className:"grow",placeholder:"Suchen: Nummer, Kunde, Betreff",ariaLabel:"Offerten durchsuchen"});
       const status = select("Status", [["","Alle"], ...OFFER_STATUS], "");
@@ -572,7 +578,8 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
         })) : el("p",{textContent: offers.length ? "Keine Offerte passt zur Suche." : "Noch keine Offerten."}));
       };
       search.oninput = status.onchange = draw;
-      box.replaceChildren(el("div",{className:"row"}, search, status, !readOnly && el("button",{type:"button",className:"primary",textContent:"Neue Offerte",onclick:() => edit(null)})), rows);
+      box.replaceChildren(el("div",{className:"row"}, el("h1",{className:"grow",textContent:"Offerten"}), !readOnly && el("button",{type:"button",className:"primary",onclick:() => edit(null)}, icon("plus"), "Neue Offerte")),
+        el("div",{className:"row"}, search, status), el("div",{className:"card flat"}, rows));
       draw();
     }
 
@@ -649,21 +656,20 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
           const r = old ? await api("PATCH","/api/offers/" + old.id, o) : await api("POST","/api/offers", o);
           await load(); await loadCustomers();
           old = offers.find(x => x.id === r.id); Object.assign(o, structuredClone(old));
-          title.textContent = `Offerte ${old.nr}`; take.hidden = readOnly; paper();
+          dirty = false; title.textContent = `Offerte ${old.nr}`; take.hidden = readOnly; paper();
           if (!quiet) say(`Offerte ${old.nr} gespeichert`);
           return old;
         } catch (x) { error.textContent = x.message; return null; }
       }
-      const title = el("h3",{className:"grow",textContent:old ? `Offerte ${old.nr}` : "Neue Offerte"});
+      const title = el("h1",{className:"grow",textContent:old ? `Offerte ${old.nr}` : "Neue Offerte"});
       const take = el("button",{type:"button",hidden:!old || readOnly,textContent:"Auftrag daraus erstellen",onclick:async () => {
         const saved = await save(true); if (!saved) return;
-        d.close();
         window.newOrderFrom({offerId:saved.id, offerte:String(saved.nr), kunde:saved.kunde, adresse:saved.adresse, telefon:saved.kontakt, beschrieb:saved.betreff,
           menge: saved.positionen.length === 1 && num(saved.positionen[0].menge) >= 1 ? String(Math.round(num(saved.positionen[0].menge))) : ""});
       }});
       box.replaceChildren(
-        el("div",{className:"row noprint"}, el("button",{type:"button",textContent:"← Alle Offerten",onclick:list}), title),
-        el("div",{className:"stack noprint"},
+        el("div",{className:"row noprint"}, el("button",{type:"button",className:"back",onclick:list}, icon("left"), "Offerten"), title),
+        el("div",{className:"card noprint" + (readOnly ? "" : " guard")},
           el("div",{className:"grid"}, el("label",{},"Kunde",kunde,el("datalist",{id:"offer-kunden"}, ...window.customers.map(c => el("option",{value:c.name}))),similarHint(kunde)), el("label",{},"Kontaktperson",kontakt,people),
             el("label",{},"Datum",input("datum",{type:"date"})), el("label",{},"Gültig bis",input("gueltig",{type:"date"}))),
           el("div",{className:"grid"}, el("label",{},"Adresse",adresse), el("label",{},"Betreff",input("betreff",{maxLength:300,placeholder:"z. B. Geländer Treppenhaus"}))),
@@ -687,18 +693,18 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
 
   async function showLog(){
     const rows = await api("GET","/api/log");
-    dialog("Protokoll", true,
-      el("a",{href:"/api/log.csv",textContent:"Ganzes Protokoll als CSV herunterladen"}),
-      ...rows.map(r => el("div",{className:"entry"},
+    page("protokoll", "Protokoll",
+      el("a",{className:"btn",href:"/api/log.csv",textContent:"Ganzes Protokoll als CSV herunterladen"}),
+      el("div",{className:"card flat"}, ...rows.map(r => el("div",{className:"entry"},
         el("div",{textContent:`${new Date(r.ts).toLocaleString("de-CH")} · ${r.login} · ${r.action} ${r.target}`}),
-        r.detail !== "{}" && el("div",{className:"muted",textContent:r.detail}))));
+        r.detail !== "{}" && el("div",{className:"muted",textContent:r.detail})))));
   }
 
   async function showDeleted(){
     const rows = await api("GET","/api/deleted");
-    const d = dialog("Gelöschte Aufträge", true, !rows.length && el("p",{textContent:"Keine gelöschten Aufträge."}),
-      ...rows.map(o => el("div",{className:"entry row"}, el("span",{className:"grow",textContent:`${o.nr} · ${o.kunde}`}),
-        el("button",{textContent:"Wiederherstellen",onclick:async () => { try { await api("POST",`/api/orders/${o.id}/restore`,{}); refresh(); } catch (x) { say(x.message); } d.close(); }}))));
+    page("geloescht", "Gelöschte Aufträge", !rows.length && el("p",{className:"empty",textContent:"Keine gelöschten Aufträge."}),
+      rows.length > 0 && el("div",{className:"card flat"}, ...rows.map(o => el("div",{className:"entry row"}, el("span",{className:"grow",textContent:`${o.nr} · ${o.kunde}`}),
+        el("button",{textContent:"Wiederherstellen",onclick:async () => { try { await api("POST",`/api/orders/${o.id}/restore`,{}); refresh(); say(`Auftrag ${o.nr} wiederhergestellt`); showDeleted(); } catch (x) { say(x.message); } }})))));
   }
 
   // ---- data, in the form the app expects ----
@@ -738,14 +744,16 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
 
   // ---- live camera ----
   async function camera(){
-    if (!navigator.mediaDevices?.getUserMedia) return say("Die Kamera geht nur über HTTPS.");
+    // Without HTTPS (home network test) browsers block the live camera; taking a photo still works.
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return document.getElementById("foto").click();
+    const photo = () => { const l = el("label",{className:"btn",htmlFor:"foto",textContent:"Stattdessen fotografieren"}); l.onclick = () => setTimeout(() => l.closest("dialog").close()); return l; };
     const detector = "BarcodeDetector" in window ? new BarcodeDetector({formats:["qr_code"]}) : null;
     if (!detector && !window.jsQR) return say("Der Kamera-Scanner ist noch nicht installiert (siehe Anleitung).");
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}}); }
-    catch { return say("Kein Zugriff auf die Kamera."); }
+    catch { return void dialog("QR-Code scannen", true, el("p",{textContent:"Kein Zugriff auf die Kamera."}), photo()); }
     const video = el("video",{muted:true,playsInline:true,srcObject:stream});
-    const d = dialog("QR-Code vor die Kamera halten", true, video);
+    const d = dialog("QR-Code vor die Kamera halten", true, video, photo());
     let open = true;
     d.addEventListener("close", () => { open = false; stream.getTracks().forEach(t => t.stop()); });
     await video.play();
@@ -767,10 +775,10 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
 
   // ---- login ----
   async function boot(){
-    if (!document.getElementById("theme")) document.getElementById("who").after(themeButton());
-    document.getElementById("kamera").onclick = camera;
-    // Without HTTPS (home network test) browsers block the live camera; the photo button still works.
-    document.getElementById("kamera").hidden = !window.isSecureContext;
+    if (!document.getElementById("theme")) document.getElementById("account").prepend(themeButton());
+    for (const id of ["kamera","kamera2"]) document.getElementById(id).onclick = camera;
+    document.getElementById("mehr").onclick = () => document.body.classList.toggle("menu-open");
+    document.getElementById("liste").onclick = () => go("list");
     try {
       me = await api("GET","/api/me");
       // An old server process still running with the new files gives strange errors.
@@ -789,13 +797,18 @@ const VERSION = "2026-12-23.3";   // same value as in server.py
     document.body.classList.toggle("office-user", office);
     document.getElementById("who").textContent = `${me.name} · ${ROLE[me.role]}`;
     document.getElementById("wer").value = me.name;
-    const nav = (text, onclick) => el("button",{type:"button",textContent:text,onclick});
-    document.getElementById("menu").append(
-      ...[(me.role === "admin" || me.role === "buchhaltung") && nav("Zeiten", showTimes), me.role !== "werkstatt" && nav("Transport", showTransport), me.role !== "werkstatt" && nav("Ausser Haus", () => window.showOutside()), nav("Archiv", () => window.showArchive()),
-        (office || me.role === "buchhaltung") && nav("Offerten", () => showOffers()), office && nav("Kunden", showCustomers),
-        me.role === "admin" && nav("Protokoll", showLog), me.role === "admin" && nav("Benutzer", showUsers), me.role === "admin" && nav("Einstellungen", showSettings), office && nav("Gelöschte", showDeleted)].filter(Boolean),
-      nav("Passwort ändern", () => changePassword(false)),
-      nav("Abmelden", async () => { await api("POST","/api/logout",{}); location.reload(); }));
+    // A page asks before it throws away typed input; "key" marks the open page in the menu.
+    const nav = (key, symbol, text, open) => { const b = el("button",{type:"button",className:"nav",onclick:async () => { if (!leave()) return; try { await open(); } catch (x) { say(x.message); } }}, icon(symbol), text); b.dataset.nav = key; return b; };
+    const admin = me.role === "admin", books = me.role === "buchhaltung";
+    const manage = [admin && nav("benutzer","person","Benutzer",showUsers), admin && nav("einstellungen","gear","Einstellungen",showSettings), admin && nav("protokoll","log","Protokoll",showLog), office && nav("geloescht","trash","Gelöschte Aufträge",showDeleted)].filter(Boolean);
+    document.getElementById("menu").append(...[nav("auftraege","list","Aufträge",() => go("list")),
+      (office || books) && nav("offerten","offer","Offerten",showOffers), office && nav("kunden","person","Kunden",showCustomers),
+      (office || books) && nav("transport","truck","Transport",showTransport), (admin || books) && nav("zeiten","clock","Zeiten",showTimes),
+      ...(manage.length > 1 ? [el("details",{id:"verwaltung",open:!wide()}, el("summary",{className:"nav"}, icon("gear"), "Verwaltung", icon("down")), ...manage)] : manage)].filter(Boolean));
+    document.getElementById("account").append(
+      el("button",{type:"button",className:"nav",onclick:() => changePassword(false)}, icon("key"), "Passwort ändern"),
+      el("button",{type:"button",className:"nav",onclick:async () => { if (!leave()) return; await api("POST","/api/logout",{}); location.reload(); }}, icon("out"), "Abmelden"));
+    render();
     applyStation();
     if (me.role === "buchhaltung") window.setScope?.("fertig");
     await loadCustomers();

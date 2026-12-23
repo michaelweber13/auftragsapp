@@ -9,8 +9,8 @@ Ich bin kein Programmierer: Änderungen kurz und verständlich erklären.
   HTTP-Server, SQLite, Logins, Rollen, Backups, Excel-Export (xlsx von Hand gebaut).
 - `static/` – Oberfläche (PWA, kein Build-Schritt)
   - `index.html`, `style.css`, `manifest.webmanifest`, Icons
-  - `app.js` – Oberfläche/Logik
-  - `server-client.js` – Aufrufe an `/api/...`
+  - `app.js` – Rahmen (`go`, `page`, `leave`), Auftragslisten (`drawResults`), Formular, geöffneter Auftrag, Scannen, Etikett
+  - `server-client.js` – Aufrufe an `/api/...`, Anmeldung, Menü und Menü-Seiten (Transport, Zeiten, Offerten, Kunden, Benutzer …)
   - `qr.js` – QR-Codes erzeugen; `jsQR.js` – QR-Codes lesen (fremde Bibliothek, nicht ändern; wird mit `scanner-laden` geholt)
 - `daten/` – `auftraege.db` (SQLite) und `backups/`. **Echte Daten: nie löschen, nie überschreiben, nicht ins Git.**
   Pfad lässt sich mit der Umgebungsvariable `AUFTRAG_DATEN` ändern – für Experimente einen eigenen Datenordner nehmen.
@@ -38,7 +38,10 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
   Optionen beim Erfassen immer sichtbar, eckige Kästchen (nur eines pro Station); Pflicht nur bei Entgraten und Walzen
 - Offerten: Tabelle `offers` (`nr` fortlaufend, Rest als JSON in `data`: Kunde, Positionen, Rabatt, MWST 8.1 %, Status, `auftrag`);
   Admin/Büro schreiben, Buchhaltung liest; Total auf 5 Rappen gerundet; «Auftrag daraus erstellen» füllt neuen Auftrag vor
-- Protokoll sieht nur der Admin; «Archiv» als Knopf oben; Schalter Hell/Dunkel pro Gerät (`localStorage` «theme»)
+- Protokoll sieht nur der Admin; Schalter Hell/Dunkel pro Gerät (`localStorage` «theme»)
+- Aufbau (von Michael am 23.12.2026 anhand von Bildern gewählt): am PC Menü links, am Handy Leiste unten (Aufträge, Scannen, Mehr). Listen Laufend, Ausser Haus,
+  Fertig im Lager, Archiv; laufende nach Termin gruppiert, Express zuoberst in der Gruppe; Lasertermin nur im geöffneten Auftrag. Menüpunkte sind Seiten (`page`), nur kurze Eingaben sind Fenster (`dialog`)
+- Nur ein gescannter QR-Code bucht, eine getippte Auftragsnummer öffnet den Auftrag nur
 - Verzinken: Angebotsnummer der Verzinkerei (`verzinkerei_offerte` im Auftrag), schon beim Erfassen
 - Notizen pro Auftrag (`notizen`, nur anhängen), jede Rolle kann eine Notiz hinzufügen
 - Ausgeliefert (`ausgeliefert` = {zeit, wer}) bringt den Auftrag ins Archiv; Transportplanung pro Auftrag in `transport` = {datum, bemerkung, pos} (`pos` = Reihenfolge am Tag, Buchhaltung nur lesen)
