@@ -28,20 +28,23 @@ SESSION_HOURS = 12
 ITERATIONS = 600_000
 MAX_BODY = 1_000_000         # bytes per request; the largest allowed offer (200 items of 2000 characters) must fit
 MAX_LOGIN = 2_000            # nobody is signed in yet, so only what a name and a password need
-STATIONS = ["lasern", "kanten", "schweissen", "entgraten", "zusammenbauen", "grundieren", "verzinken", "bohren", "gewinde",
+STATIONS = ["lasern", "kanten", "schweissen", "entgraten", "zusammenbauen", "grundieren", "verzinken", "pulvern", "bohren", "gewinde",
             "scheren", "trowalisieren", "walzen", "saegen"]
 ROLES = ["admin", "buero", "werkstatt", "buchhaltung"]
-STATION_NAMES = dict(zip(STATIONS, ["Lasern", "Kanten", "Schweissen", "Entgraten", "Zusammenbauen", "Grundieren", "Verzinken", "Bohren/Senken",
+STATION_NAMES = dict(zip(STATIONS, ["Lasern", "Kanten", "Schweissen", "Entgraten", "Zusammenbauen", "Grundieren", "Verzinken", "Pulverbeschichten", "Bohren/Senken",
                                      "Gewindeschneiden", "Scheren", "Trowalisieren", "Walzen", "Sägen"]))
 STATION_OPTIONS = {"kanten": ("kanten_art", ["K40", "K250", "K320", "K1000"]), "schweissen": ("schweissen_art", ["Laser"]),
                    "entgraten": ("entgraten_art", ["Weber", "Von Hand"]), "walzen": ("walzen_art", ["Gross", "Klein"])}   # chosen per order
-STATION_TEXTS = {"grundieren": ("grundieren_farbe", "Farbe Grundieren"), "verzinken": ("verzinkerei_offerte", "Angebot Verzinkerei")}   # free text per order
+STATION_TEXTS = {"grundieren": ("grundieren_farbe", "Farbe Grundieren"), "verzinken": ("verzinkerei_offerte", "Angebot Verzinkerei"),
+                 "pulvern": ("pulver_farbe", "Farbe Pulverbeschichten")}   # free text per order
 SCANMODES = ["", "1", "2"]
 STORE_PLACES = ["Halle 1", "Halle 2", "Kleinteile H1", "Kleinteile H2", "Draussen"]
 PACKAGING = ["Paletten", "Palette klein", "Verschlag", "Schachtel", "Lose", "Auf Holz"]
 NEEDS_SIZE = ["Verschlag", "Auf Holz"]
 TEXT_FIELDS = ["offerte", "kunde", "beschrieb", "menge", "termin", "lasertermin", "adresse", "telefon"]   # "telefon" holds the contact person
 CONTACT_FIELDS = ["name", "funktion", "telefon", "email"]
+# Done by another company: station -> (key of the trip in the order, key of the planned date, who does it).
+OUTSIDE = {"verzinken": ("verzinker", "verzinken_termin", "Verzinker"), "pulvern": ("beschichter", "pulver_termin", "Beschichter")}
 DELIVERY = ["Liefern", "Abholung"]
 MATERIAL_STATIONS = ["scheren", "saegen"]   # material is recorded when these are finished
 FILES = {
@@ -55,7 +58,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-23.1"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-23.3"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
@@ -370,10 +373,10 @@ def time_hint(row):
                                  {"pause": "automatische Pause", "feierabend": "automatischer Feierabend"}.get(row["auto"], "")) if x)
 
 
-def at_galvanizer(data):
-    """Sent to the galvanizer and not back yet."""
-    step = data["st"].get("verzinken", {})
-    return "verzinken" in data["route"] and bool(step.get("start")) and not step.get("ende") and bool(data.get("verzinker"))
+def is_away(data, station):
+    """Sent to the galvanizer or powder coater and not back yet."""
+    step = data["st"].get(station, {})
+    return station in OUTSIDE and station in data["route"] and bool(step.get("start")) and not step.get("ende") and bool(data.get(OUTSIDE[station][0]))
 
 
 def finished(data):
@@ -495,7 +498,12 @@ def clean_fields(body):
             out[k] = body[k].strip()
     if "express" in body:
         out["express"] = bool(body["express"])
-    for k in ("termin", "lasertermin"):
+    for _, key, _ in OUTSIDE.values():
+        if key in body:
+            if not isinstance(body[key], str):
+                raise Fail(400, "Ungültiger Termin.")
+            out[key] = body[key].strip()
+    for k in ["termin", "lasertermin"] + [key for _, key, _ in OUTSIDE.values()]:
         if out.get(k) and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", out[k]):
             raise Fail(400, "Ungültiger Termin.")
     for station, (key, choices) in STATION_OPTIONS.items():
@@ -517,8 +525,22 @@ def clean_fields(body):
     return out
 
 
+def visible_order(user, data):
+    """What a user may see of an order: transport and trips to other companies are for the office and accounting.
+    The workshop sees that an order is away, and the dates only where the person may book, to send it on time."""
+    if user["role"] != "werkstatt":
+        return data
+    data.pop("transport", None)
+    for station, (trip, planned, _) in OUTSIDE.items():
+        if allowed_stations(user) is not None and station not in allowed_stations(user):
+            data.pop(planned, None)
+            if data.get(trip):
+                data[trip] = {"versand": "", "erwartet": ""}
+    return data
+
+
 def clean_shipping(body):
-    """Dates of the trip to the galvanizer: sent on, expected back on (optional)."""
+    """Dates of the trip to the galvanizer or powder coater: sent on, expected back on (optional)."""
     out = {"versand": str(body.get("versand") or ""), "erwartet": str(body.get("erwartet") or "")}
     for k, v in out.items():
         try:
@@ -771,8 +793,10 @@ def order_workbook(con, oid, data):
     for key, label in STATION_TEXTS.values():
         if data.get(key):
             rows.append([(label, 5), (data[key], 3)])
-    if "verzinken" in data["route"] and data.get("verzinker"):
-        rows.append([("Versand Verzinker", 5), (".".join(reversed(data["verzinker"]["versand"].split("-"))), 3)])
+    for k, (trip, planned, who) in OUTSIDE.items():
+        for label, value in ((f"Termin {STATION_NAMES[k]}", data.get(planned)), (f"Versand {who}", (data.get(trip) or {}).get("versand"))):
+            if k in data["route"] and value:
+                rows.append([(label, 5), (".".join(reversed(value.split("-"))), 3)])
     rows += [[], [(h, 2) for h in ("Station", "Mitarbeiter", "Minuten", "Zeit (h:mm)", "Status")]]
     first = len(rows) + 1
     stations = data["route"] + [k for k in STATIONS if k not in data["route"] and any(e["station"] == k and not e["void"] for e in entries)]
@@ -782,7 +806,7 @@ def order_workbook(con, oid, data):
         value = minutes(sum((e["stop"] or time.time()) - e["start"] for e in mine))
         total += value
         step = data["st"].get(k, {})
-        status = "Fertig" if step.get("ende") else "Beim Verzinker" if k == "verzinken" and at_galvanizer(data) else "Pausiert" if step.get("pause") else "Läuft" if step.get("start") else "Offen"
+        status = "Fertig" if step.get("ende") else f"Beim {OUTSIDE[k][2]}" if is_away(data, k) else "Pausiert" if step.get("pause") else "Läuft" if step.get("start") else "Offen"
         n = len(rows) + 1
         rows.append([(STATION_NAMES[k], 3), (", ".join(dict.fromkeys(e["name"] for e in mine)), 3), (value, 3),
                      (value / 1440, 4, f"C{n}/1440"), (status, 3)])
@@ -1027,7 +1051,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/orders" and method == "GET":
             rows = con.execute("SELECT id,data FROM orders WHERE deleted=0 ORDER BY id")
-            return 200, [{"id": r["id"], **json.loads(r["data"])} for r in rows]
+            return 200, [{"id": r["id"], **visible_order(user, json.loads(r["data"]))} for r in rows]
 
         m = re.fullmatch(r"/api/orders/(a-[a-z0-9]{8})(/book|/restore|/storage|/material|/verzinkerei|/versand|/notiz|/delivered|/transport|/times\.xlsx)?", path)
         if m:
@@ -1045,27 +1069,27 @@ class Handler(BaseHTTPRequestHandler):
                 before = data["st"].get(station, {})
                 if action == "pause" and (not before.get("start") or before.get("ende")):
                     raise Fail(400, "Diese Station läuft nicht.")
-                if action == "pause" and station == "verzinken" and at_galvanizer(data):
-                    raise Fail(400, "Der Auftrag ist beim Verzinker.")
+                if action == "pause" and is_away(data, station):
+                    raise Fail(400, f"Der Auftrag ist beim {OUTSIDE[station][2]}.")
                 now = time.time()
                 entry = {"wer": user["name"],
                          "start": None if action == "reset" else before.get("start") or int(now * 1000),
                          "ende": int(now * 1000) if action == "done" else None,
                          "pause": action == "pause"}
                 data["st"][station] = entry
-                shipped = station == "verzinken" and action == "start"
+                shipped = station in OUTSIDE and action == "start"
                 if shipped:
                     # Started means sent away today. Taking back a "done" keeps the original date.
-                    data.setdefault("verzinker", {"versand": datetime.date.today().isoformat(), "erwartet": ""})
-                elif station == "verzinken" and action == "reset":
-                    data.pop("verzinker", None)
+                    data.setdefault(OUTSIDE[station][0], {"versand": datetime.date.today().isoformat(), "erwartet": ""})
+                elif station in OUTSIDE and action == "reset":
+                    data.pop(OUTSIDE[station][0], None)
                 if not all_done(data) and data.pop("lager", None):
                     data.pop("ausgeliefert", None)
                     log(con, login, "Lagerung verworfen (Auftrag wieder offen)", data["nr"])
                 save_order(con, oid, data)
-                # Away at the galvanizer nobody is working on it: no time is recorded.
+                # Away at another company nobody of ours is working on it: no time is recorded.
                 track_time(con, user, oid, station, "pause" if shipped else action, now)
-                log(con, login, "Zum Verzinker geschickt" if shipped else {"start": "Station gestartet", "pause": "Station pausiert", "done": "Station fertig",
+                log(con, login, f"Zum {OUTSIDE[station][2]} geschickt" if shipped else {"start": "Station gestartet", "pause": "Station pausiert", "done": "Station fertig",
                                  "reset": "Station zurückgesetzt"}[action],
                     data["nr"], {"station": station, "vorher": before, "nachher": entry})
                 return 200, {"ok": True}
@@ -1115,23 +1139,26 @@ class Handler(BaseHTTPRequestHandler):
                 return 200, {"ok": True}
             if sub == "/versand" and method == "POST":
                 data = get_order(con, oid)
-                step = data["st"].get("verzinken", {})
-                if "verzinken" not in data["route"]:
-                    raise Fail(400, "Dieser Auftrag wird nicht verzinkt.")
-                if user["role"] == "buchhaltung" or (allowed_stations(user) is not None and "verzinken" not in allowed_stations(user) and not office):
+                station = body.get("station", "verzinken")
+                if station not in OUTSIDE or station not in data["route"]:
+                    raise Fail(400, "Diese Station gehört nicht zum Auftrag.")
+                (trip, _, who), step = OUTSIDE[station], data["st"].get(station, {})
+                if user["role"] == "buchhaltung" or (allowed_stations(user) is not None and station not in allowed_stations(user) and not office):
                     raise Fail(403, "Dafür fehlt dir die Berechtigung.")
                 if step.get("ende"):
-                    raise Fail(400, "Der Auftrag ist schon vom Verzinker zurück.")
-                before, now = data.get("verzinker"), time.time()
-                data["verzinker"] = clean_shipping(body)
-                data["st"]["verzinken"] = {"wer": user["name"], "start": step.get("start") or int(now * 1000), "ende": None, "pause": False}
+                    raise Fail(400, f"Der Auftrag ist schon vom {who} zurück.")
+                before, now = data.get(trip), time.time()
+                data[trip] = clean_shipping(body)
+                data["st"][station] = {"wer": user["name"], "start": step.get("start") or int(now * 1000), "ende": None, "pause": False}
                 save_order(con, oid, data)
-                track_time(con, user, oid, "verzinken", "pause", now)
-                log(con, login, "Versand Verzinker geändert" if before else "Zum Verzinker geschickt", data["nr"], {"vorher": before, "nachher": data["verzinker"]})
+                track_time(con, user, oid, station, "pause", now)
+                log(con, login, f"Versand {who} geändert" if before else f"Zum {who} geschickt", data["nr"], {"vorher": before, "nachher": data[trip]})
                 return 200, {"ok": True}
             if sub in ("/delivered", "/transport") and method == "POST":
                 if user["role"] == "buchhaltung":
                     raise Fail(403, "Dafür fehlt dir die Berechtigung.")
+                if sub == "/transport":
+                    need_office()
                 data = get_order(con, oid)
                 if sub == "/delivered":
                     # Delivered orders go to the archive; taking it back is possible and logged too.
@@ -1226,8 +1253,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/transport-reihenfolge" and method == "POST":
             # The orders of one day in the order they are delivered.
-            if user["role"] == "buchhaltung":
-                raise Fail(403, "Dafür fehlt dir die Berechtigung.")
+            need_office()
             ids = body.get("ids")
             if not isinstance(ids, list) or not 1 <= len(ids) <= 200 or not all(isinstance(i, str) for i in ids):
                 raise Fail(400, "Ungültige Reihenfolge.")
