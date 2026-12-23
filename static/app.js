@@ -16,6 +16,7 @@ let db = null, downloads = null, orders = [], state = "load", view = "list", cur
 // Accounting starts with the finished orders (set by server-client.js after signing in); «Archiv» at the top too.
 window.setScope = s => { scope = s; if ($("bereich")) $("bereich").value = s; };
 window.showArchive = () => { window.setScope("archiv"); go("list"); };
+window.showGalvanizer = () => { window.setScope("verzinker"); go("list"); };
 // A new order filled in from an offer.
 window.newOrderFrom = p => { prefill = p; go("new"); };
 const lastScan = {};
@@ -40,6 +41,10 @@ const stepState = (o,k) => o.st?.[k]?.ende ? 2 : o.st?.[k]?.start ? 1 : 0;
 const nextStep = o => route(o).find(k => stepState(o,k) < 2);
 const isCurrent = (o,k) => route(o).includes(k) && (nextStep(o) === k || stepState(o,k) === 1 || (isDone(o) && !o.lager?.length && route(o).at(-1) === k));
 const route = o => (Array.isArray(o.route) ? o.route : []).filter(k => NAME[k]);
+// Sent to the galvanizer and not back yet.
+const isAway = o => route(o).includes("verzinken") && stepState(o,"verzinken") === 1 && !!o.verzinker;
+const awayText = o => `Beim Verzinker seit ${fmtDate(o.verzinker.versand)}` + (o.verzinker.erwartet ? ` · zurück erwartet ${fmtDate(o.verzinker.erwartet)}` : "");
+const awayLate = o => !!o.verzinker.erwartet && o.verzinker.erwartet < today();
 const isDone = o => route(o).length > 0 && route(o).every(k => stepState(o,k) === 2);
 const fmtTime = t => t ? new Date(t).toLocaleString("de-CH",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) : "";
 const fmtDate = d => d ? d.split("-").reverse().join(".") : "";
@@ -48,6 +53,7 @@ const details = o => [o.offerte && "Offerte " + o.offerte, o.beschrieb, o.menge 
 // An order is only finished once all stations are done and its storage is recorded.
 const isFinished = o => isDone(o) && !!o.lager?.length;
 const storageText = r => `${r.anzahl} × ${r.verpackung}, ${r.ort}` + (r.laenge ? `, ${[r.laenge,r.breite,r.hoehe].filter(Boolean).join(" × ")} m` : "");
+const deliveredText = o => `${o.lieferart === "Abholung" ? "Abgeholt" : "Ausgeliefert"} ${fmtTime(o.ausgeliefert.zeit)} · ${o.ausgeliefert.wer}`;
 const dateLine = o => el("span",{className:"dates"},
   o.lasertermin && route(o).includes("lasern") && stepState(o,"lasern") < 2 && el("span",{className: o.lasertermin < today() ? "late" : "muted", textContent:"Lasern " + fmtDate(o.lasertermin)}),
   el("span",{className: o.termin && o.termin < today() && !isDone(o) ? "late" : "muted", textContent: o.termin ? "Termin " + fmtDate(o.termin) : "ohne Termin"}));
@@ -84,9 +90,9 @@ function matches(text, word){
 // Semicolon and BOM so that Excel opens the file with columns and umlauts intact.
 function csvText(){
   const cell = x => { let t = String(x ?? ""); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g,'""') + '"'; };
-  const head = ["Auftragsnummer","Offertennummer","Kunde","Beschrieb","Stückzahl","Liefertermin","Express","Status","Lagerung","Ablauf", ...STATIONS.map(([,n]) => n)];
+  const head = ["Auftragsnummer","Offertennummer","Kunde","Beschrieb","Stückzahl","Liefertermin","Auslieferung","Express","Status","Lagerung","Ablauf", ...STATIONS.map(([,n]) => n)];
   const rows = [...orders].sort((a,b) => String(a.nr).localeCompare(String(b.nr),"de",{numeric:true})).map(o => [
-    o.nr, o.offerte, o.kunde, o.beschrieb, o.menge, fmtDate(o.termin), o.express ? "ja" : "", isFinished(o) ? "Fertig" : isDone(o) ? "Lagerort fehlt" : "Laufend", (o.lager || []).map(storageText).join(" | "), route(o).map(k => NAME[k]).join(" > "),
+    o.nr, o.offerte, o.kunde, o.beschrieb, o.menge, fmtDate(o.termin), o.lieferart, o.express ? "ja" : "", isFinished(o) ? "Fertig" : isDone(o) ? "Lagerort fehlt" : isAway(o) ? awayText(o) : "Laufend", (o.lager || []).map(storageText).join(" | "), route(o).map(k => NAME[k]).join(" > "),
     ...STATIONS.map(([k]) => { if (!route(o).includes(k)) return ""; const x = o.st?.[k] || {}; return [["Offen",(x.pause ? "Pausiert, Start " : "Läuft seit ") + fmtTime(x.start),"Fertig " + fmtTime(x.ende)][stepState(o,k)], stepState(o,k) && x.wer].filter(Boolean).join(" / "); })]);
   return "\ufeff" + [head, ...rows].map(r => r.map(cell).join(";")).join("\r\n");
 }
@@ -104,7 +110,7 @@ function renderList(v){
         // A hand scanner may fire while the cursor is in the search field.
         onkeydown:e => { if (e.key === "Enter" && /#a-[a-z0-9]{8}\s*$/.test(query)) { const code = query; query = e.target.value = ""; openCode(code); } }}),
       el("select",{id:"bereich",ariaLabel:"Welche Aufträge",onchange:e => { scope = e.target.value; e.target.blur(); drawResults(); }},
-        ...[["offen","Laufende"],["fertig","Fertig im Lager"],["archiv","Archiv (ausgeliefert)"],["alle","Alle"]].map(([value,textContent]) => el("option",{value,textContent,selected:value === scope})))),
+        ...[["offen","Laufende"],["verzinker","Beim Verzinker"],["fertig","Fertig im Lager"],["archiv","Archiv (ausgeliefert)"],["alle","Alle"]].map(([value,textContent]) => el("option",{value,textContent,selected:value === scope})))),
     el("div",{id:"results"}),
     el("div",{className:"row"}, downloads && el("button",{className:"office",textContent:"Alle Aufträge als Excel sichern (CSV)",onclick:exportCsv})));
   drawResults();
@@ -117,27 +123,29 @@ function drawResults(){
   // The station filter applies to the normal work list only; a search covers all stations.
   const st = !words.length && scope === "offen" ? $("station").value : "";
   const onlyNow = !!st && store.get("alle") !== "1";
-  const inScope = orders.filter(o => scope === "alle" || (scope === "offen" ? !isFinished(o) : scope === "fertig" ? isFinished(o) && !o.ausgeliefert : !!o.ausgeliefert));
+  const inScope = orders.filter(o => scope === "alle" || (scope === "offen" ? !isFinished(o) : scope === "verzinker" ? isAway(o) : scope === "fertig" ? isFinished(o) && !o.ausgeliefert : !!o.ausgeliefert));
   // "Alle meine Stationen": only orders that pass one of the user's fixed stations.
-  const mineOnly = o => st || !window.myStations || route(o).some(k => window.myStations.includes(k));
+  const mineOnly = o => st || scope === "verzinker" || !window.myStations || route(o).some(k => window.myStations.includes(k));
   const here = inScope.filter(o => (!st || route(o).includes(st)) && mineOnly(o) && words.every(w => matches(searchText(o), w)));
   const found = here.filter(o => !onlyNow || isCurrent(o,st))
     .sort((a,b) => isFinished(a) - isFinished(b) || !!b.express - !!a.express || (a.termin || "9999").localeCompare(b.termin || "9999"));
   const later = onlyNow ? here.filter(o => stepState(o,st) < 2 && !isCurrent(o,st)).length : 0;
-  const what = {offen:"Laufende Aufträge",fertig:"Fertige Aufträge im Lager",archiv:"Archiv: ausgelieferte Aufträge",alle:"Alle Aufträge"}[scope];
+  const what = {offen:"Laufende Aufträge",verzinker:"Extern: beim Verzinker",fertig:"Fertige Aufträge im Lager",archiv:"Archiv: ausgelieferte Aufträge",alle:"Alle Aufträge"}[scope];
   if (scope === "archiv") found.sort((a,b) => b.ausgeliefert.zeit - a.ausgeliefert.zeit);
+  if (scope === "verzinker") found.sort((a,b) => a.verzinker.versand.localeCompare(b.verzinker.versand));
   $("listtitle").textContent = words.length ? `${what}: ${found.length} Treffer` : !st ? what : (onlyNow ? "Jetzt bei " : "Alle für ") + NAME[st];
   if (st) box.append(el("label",{className:"check"}, el("input",{type:"checkbox",id:"onlynow",checked:onlyNow,onchange:e => { store.set("alle", e.target.checked ? "" : "1"); e.target.blur(); drawResults(); }}), "Nur aktuelle Aufträge"));
   if (later) box.append(el("span",{className:"muted",textContent:`Noch bei früheren Stationen: ${later}`}));
-  if (!found.length) box.append(el("p",{textContent: !orders.length ? "Noch keine Aufträge. Erfasse den ersten mit «Neuer Auftrag»." : words.length ? "Kein Auftrag passt zur Suche." : scope === "fertig" ? "Keine fertigen Aufträge im Lager." : scope === "archiv" ? "Noch nichts ausgeliefert." : "Hier ist nichts offen."}));
-  const status = o => o.ausgeliefert ? el("span",{className:"muted",textContent:`Ausgeliefert ${fmtTime(o.ausgeliefert.zeit)} · ${o.ausgeliefert.wer}`}) : isDone(o) ? el("span",{className: o.lager?.length ? "muted" : "late",textContent: o.lager?.length ? "Fertig · " + o.lager.map(storageText).join(" | ") : "Lagerort fehlt"}) : !st || onlyNow ? null : el("span",{className:"muted",textContent: stepState(o,st) === 2 ? "Hier erledigt" : isCurrent(o,st) ? "Bereit" : "Wartet auf " + NAME[nextStep(o)]});
+  if (!found.length) box.append(el("p",{textContent: !orders.length ? "Noch keine Aufträge. Erfasse den ersten mit «Neuer Auftrag»." : words.length ? "Kein Auftrag passt zur Suche." : scope === "fertig" ? "Keine fertigen Aufträge im Lager." : scope === "verzinker" ? "Im Moment ist nichts beim Verzinker." : scope === "archiv" ? "Noch nichts ausgeliefert." : "Hier ist nichts offen."}));
+  const status = o => o.ausgeliefert ? el("span",{className:"muted",textContent:deliveredText(o)}) : isDone(o) ? el("span",{className: o.lager?.length ? "muted" : "late",textContent: o.lager?.length ? "Fertig · " + o.lager.map(storageText).join(" | ") : "Lagerort fehlt"}) : !st || onlyNow ? null : el("span",{className:"muted",textContent: stepState(o,st) === 2 ? "Hier erledigt" : isCurrent(o,st) ? "Bereit" : "Wartet auf " + NAME[nextStep(o)]});
   const card = o => el("button",{className:"panel order" + (o.express ? " express" : ""),onclick:() => go("order",o.id)},
     o.express && el("span",{className:"tag",textContent:"EXPRESS"}),
     el("span",{className:"row"}, el("b",{className:"grow",textContent:`${o.nr} · ${o.kunde}`}), dateLine(o)),
-    el("span",{textContent:details(o)}),
+    el("span",{textContent:[details(o), o.lieferart === "Abholung" && "Abholung"].filter(Boolean).join(" · ")}),
     o.notizen?.length && el("span",{className:"note",textContent:`Notiz: ${o.notizen.at(-1).text}` + (o.notizen.length > 1 ? ` (+${o.notizen.length - 1})` : "")}),
+    isAway(o) && el("span",{className:"away" + (awayLate(o) ? " late" : ""),textContent:awayText(o)}),
     status(o),
-    el("span",{className:"chips"}, ...route(o).map(k => el("span",{className:"chip s"+stepState(o,k),textContent:stationLabel(o,k) + ["",o.st?.[k]?.pause ? ": Pause" : ": läuft"," ✓"][stepState(o,k)]}))));
+    el("span",{className:"chips"}, ...route(o).map(k => el("span",{className:"chip s"+stepState(o,k),textContent:stationLabel(o,k) + ["",k === "verzinken" && isAway(o) ? ": extern" : o.st?.[k]?.pause ? ": Pause" : ": läuft"," ✓"][stepState(o,k)]}))));
   // Finished orders are grouped by storage place, so it is clear where they are.
   if (scope !== "fertig") return box.append(...found.map(card));
   const PLACES = ["Halle 1","Halle 2","Kleinteile H1","Kleinteile H2","Draussen"];
@@ -209,6 +217,9 @@ function renderForm(v, old){
     el("div",{className:"grid"},
       el("label",{}, "Lieferadresse", el("textarea",{name:"adresse",id:"f-adresse",rows:3,maxLength:300,value:val?.adresse || "",placeholder:"Strasse, PLZ Ort"})),
       contactField(val)),
+    // One of the two must be chosen for a new order; older orders may still be without.
+    el("div",{className:"choice",id:"f-lieferart"}, el("b",{textContent:"Auslieferung"}), ...["Liefern","Abholung"].map(value =>
+      el("label",{className:"check"}, el("input",{type:"radio",name:"lieferart",value,required:!old,checked:old?.lieferart === value}), value))),
     el("label",{className:"check"}, el("input",{type:"checkbox",name:"express",id:"f-express",checked:!!old?.express}), "Express"),
     old && el("b",{textContent:"Stationen"}),
     !old && el("label",{}, "Notiz", el("textarea",{name:"notiz",id:"f-notiz",rows:2,maxLength:1000,placeholder:"Bleibt beim Auftrag sichtbar, bis er fertig ist"})),
@@ -222,7 +233,7 @@ function renderForm(v, old){
     for (const k of REQUIRED)
       if (r.includes(k) && !f.get(OPTIONS[k][0])) return say(`Beim ${NAME[k]} bitte «${OPTIONS[k][1].join("» oder «")}» ankreuzen.`);
     const get = k => String(f.get(k) || "").trim();
-    const fields = {offerte:get("offerte"),express:f.has("express"),kunde:get("kunde"),beschrieb:get("beschrieb"),menge:get("menge"),termin:get("termin"),lasertermin:get("lasertermin"),adresse:get("adresse"),telefon:get("telefon"),
+    const fields = {offerte:get("offerte"),express:f.has("express"),kunde:get("kunde"),beschrieb:get("beschrieb"),menge:get("menge"),termin:get("termin"),lasertermin:get("lasertermin"),lieferart:get("lieferart"),adresse:get("adresse"),telefon:get("telefon"),
       ...Object.fromEntries([...Object.entries(OPTIONS), ...Object.entries(TEXTS)].map(([k,[key]]) => [key, r.includes(k) ? get(key) : ""]))};
     const id = old ? old.id : "a-" + Math.random().toString(36).slice(2,10).padEnd(8,"0");
     const ref = db.collection("auftraege").doc(id);
@@ -232,7 +243,7 @@ function renderForm(v, old){
         // Only the form fields and the route: bookings made in the meantime stay.
         if (r.join() !== route(old).join()) fields.route = r;
         await ref.update(fields);
-        const reprint = fields.kunde !== old.kunde || fields.express !== !!old.express;
+        const reprint = fields.kunde !== old.kunde || fields.express !== !!old.express || fields.termin !== (old.termin || "") || fields.lasertermin !== (old.lasertermin || "");
         go("order",id); say(reprint ? "Gespeichert. Bitte die Etikette neu drucken." : "Gespeichert");
       } else {
         const data = {...fields,route:r,st:{},erstellt:Date.now(),notiz:get("notiz")};
@@ -271,7 +282,50 @@ function customerField(old){
     fill("f-telefon", people.length === 1 ? people[0] : "");
     if (input.value !== c.name && document.activeElement !== input) input.value = c.name;
   };
-  return el("label",{}, "Kunde", input, list);
+  return el("div",{className:"stack"}, el("label",{}, "Kunde", input, list), similarHint(input));
+}
+
+// ---- similar customers: "Müller AG" and "Mueller Metallbau AG" are probably the same ----
+// Legal forms and trade words say little about who it is.
+const LEGAL = new Set("ag gmbh sa sarl sagl kg ohg klg llc ltd inc co cie und and et partner sohn soehne sone gebr gebruder".split(" "));
+const TRADE = new Set("metallbau metall metal stahlbau stahl bau bauunternehmung schlosserei technik holding schweiz suisse swiss group gruppe".split(" "));
+function nameWords(name){
+  const plain = name.toLowerCase().replace(/ß/g,"ss").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/([aou])e/g,"$1");
+  const words = plain.split(/[^a-z0-9]+/).filter(w => w && !LEGAL.has(w));
+  const special = words.filter(w => !TRADE.has(w));
+  return special.length ? special : words;
+}
+// Number of typing differences between two words.
+function typos(a, b){
+  let row = Array.from({length:b.length + 1}, (_,i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j-1] + 1, row[j-1] + (a[i-1] !== b[j-1]));
+    row = next;
+  }
+  return row[b.length];
+}
+function similarNames(a, b){
+  let [x, y] = [nameWords(a), nameWords(b)];
+  if (x.length > y.length) [x, y] = [y, x];
+  const same = (v,w) => v === w || (Math.min(v.length,w.length) >= 4 && (v.startsWith(w) || w.startsWith(v))) || (Math.min(v.length,w.length) >= 5 && typos(v,w) <= (Math.min(v.length,w.length) >= 8 ? 2 : 1));
+  return (x.length > 0 && x.join("").length >= 3 && x.every(v => y.some(w => same(v,w)))) || (x.join("").length >= 4 && x.join("") === y.join(""));
+}
+// Hint below a customer field. It never blocks saving. "take": what a click on a suggestion does.
+function similarHint(input, take){
+  const box = el("div",{className:"similar",role:"status",hidden:true});
+  const check = () => {
+    const name = input.value.trim(), known = window.customers || [];
+    const hits = name.length < 3 || known.some(c => c.name.toLowerCase() === name.toLowerCase()) ? [] : known.filter(c => similarNames(name, c.name)).slice(0,4);
+    box.hidden = !hits.length;
+    box.replaceChildren(...(hits.length ? [el("span",{textContent: hits.length > 1 ? "Ähnliche Kunden vorhanden:" : "Ähnlicher Kunde vorhanden:"}),
+      ...hits.map(c => el("button",{type:"button",textContent:c.name,title:"Diesen Kunden übernehmen",onclick:() => {
+        if (take) return take(c);
+        input.value = c.name; input.dispatchEvent(new Event("input"));
+      }}))] : []));
+  };
+  input.addEventListener("input", check);
+  return box;
 }
 
 const contactText = c => ["name","funktion","telefon","email"].map(k => c[k]).filter(Boolean).join(" · ");
@@ -297,18 +351,22 @@ function afterDone(id,k){
 }
 function renderOrder(v){
   const o = orders.find(x => x.id === currentId);
-  v.append(el("div",{className:"row"}, el("button",{textContent:"← Alle Aufträge",onclick:() => go("list")})));
+  v.append(el("div",{className:"row"}, el("button",{textContent:"← Alle Aufträge",onclick:() => go("list")}), o && window.printLabel && el("button",{type:"button",textContent:"Etikett drucken",onclick:() => window.printLabel(o)})));
   if (!o) return v.append(el("p",{textContent:"Diesen Auftrag gibt es nicht (mehr)."}));
   const mine = $("station").value;
+  const maySend = () => window.askShipping && (mayBook("verzinken") || document.body.classList.contains("office-user"));
   const steps = route(o).map(k => {
     const s = o.st?.[k] || {}, n = stepState(o,k);
-    const info = n === 2 ? `Fertig ${fmtTime(s.ende)}` : n === 1 ? (s.pause ? "Pausiert" : `Läuft seit ${fmtTime(s.start)}`) : "Offen";
+    const away = k === "verzinken" && isAway(o);
+    const auto = s.auto === "feierabend" ? "Feierabend, automatisch pausiert" : s.auto === "pause" ? "Automatische Pause" + (s.auto_bis ? `, läuft um ${new Date(s.auto_bis*1000).toLocaleTimeString("de-CH",{hour:"2-digit",minute:"2-digit"})} weiter` : "") : "";
+    const info = n === 2 ? `Fertig ${fmtTime(s.ende)}` : away ? "Extern · " + awayText(o) : n === 1 ? (s.pause ? auto || "Pausiert" : `Läuft seit ${fmtTime(s.start)}`) : "Offen";
     return el("div",{className:"step" + (k === mine ? " mine" : "")},
-      el("div",{}, el("span",{className:"chip s"+n,textContent:stationLabel(o,k)}), el("div",{className:"muted",textContent:info + (n && s.wer ? " · " + s.wer : "")})),
-      mayBook(k) && n === 1 && !s.pause && el("button",{textContent:"Pause",onclick:() => book(o,k,{start:s.start,ende:null,pause:true},NAME[k]+" pausiert")}),
-      mayBook(k) && n === 1 && s.pause && el("button",{className:"run",textContent:"Weiter",onclick:() => book(o,k,{start:s.start,ende:null},NAME[k]+" läuft wieder")}),
-      mayBook(k) && n === 0 && el("button",{className:"run",textContent:"Start",onclick:() => book(o,k,{start:Date.now(),ende:null},NAME[k]+" gestartet")}),
-      mayBook(k) && n < 2 && el("button",{className:"ok",textContent:"Fertig",onclick:() => book(o,k,{start:s.start || Date.now(),ende:Date.now()},NAME[k]+" fertig gemeldet")}),
+      el("div",{}, el("span",{className:"chip s"+n,textContent:stationLabel(o,k)}), el("div",{className:away && awayLate(o) ? "late" : "muted",textContent:info + (n && s.wer ? " · " + s.wer : "")})),
+      k === "verzinken" && n < 2 && maySend() && el("button",{className:away ? "" : "run",textContent:away ? "Datum ändern" : "Zum Verzinker",onclick:() => window.askShipping(o)}),
+      mayBook(k) && n === 1 && !s.pause && !away && el("button",{textContent:"Pause",onclick:() => book(o,k,{start:s.start,ende:null,pause:true},NAME[k]+" pausiert")}),
+      mayBook(k) && n === 1 && s.pause && k !== "verzinken" && el("button",{className:"run",textContent:"Weiter",onclick:() => book(o,k,{start:s.start,ende:null},NAME[k]+" läuft wieder")}),
+      mayBook(k) && n === 0 && k !== "verzinken" && el("button",{className:"run",textContent:"Start",onclick:() => book(o,k,{start:Date.now(),ende:null},NAME[k]+" gestartet")}),
+      mayBook(k) && n < 2 && el("button",{className:"ok",textContent:away ? "Zurück vom Verzinker" : "Fertig",onclick:() => book(o,k,{start:s.start || Date.now(),ende:Date.now()},away ? "Zurück vom Verzinker" : NAME[k]+" fertig gemeldet")}),
       mayBook(k) && n > 0 && el("button",{textContent:"Zurücksetzen",onclick:() => book(o,k,{start:null,ende:null},NAME[k]+" zurückgesetzt")}));
   });
   v.append(el("div",{className:"panel" + (o.express ? " express" : "")},
@@ -317,14 +375,16 @@ function renderOrder(v){
     el("div",{textContent:details(o)}), dateLine(o),
     o.adresse && el("div",{className:"address",textContent:"Lieferadresse: " + o.adresse}),
     o.telefon && el("div",{textContent:"Kontakt: " + o.telefon}),
+    o.lieferart && el("div",{textContent:"Auslieferung: " + (o.lieferart === "Abholung" ? "wird abgeholt" : "liefern")}),
     (o.transport?.datum || o.transport?.bemerkung) && el("div",{textContent:"Transport geplant: " + [fmtDate(o.transport.datum), o.transport.bemerkung].filter(Boolean).join(" · ")}),
-    o.ausgeliefert && el("div",{className:"delivered",textContent:`Ausgeliefert ${fmtTime(o.ausgeliefert.zeit)} · ${o.ausgeliefert.wer}`}),
+    o.ausgeliefert && el("div",{className:"delivered",textContent:deliveredText(o)}),
     o.lasertermin && el("div",{textContent:"Lasertermin: " + fmtDate(o.lasertermin)}),
     ...route(o).filter(k => OPTIONS[k] && (o[OPTIONS[k][0]] || REQUIRED.includes(k) || k === "kanten")).map(k => el("div",{textContent:`${NAME[k]}: ${o[OPTIONS[k][0]] || "noch nicht festgelegt"}`})),
     route(o).includes("grundieren") && el("div",{textContent:"Farbe Grundieren: " + (o.grundieren_farbe || "noch nicht festgelegt")}),
     ...route(o).filter(k => MATERIAL.includes(k) && (o.material?.[k] || stepState(o,k) === 2)).map(k => el("div",{className:"row"},
       el("span",{className:"grow",textContent:`Material ${NAME[k]}: ${materialText(o.material?.[k]) || "noch nicht erfasst"}`}),
       mayBook(k) && window.askMaterial && el("button",{type:"button",textContent:"Material ändern",onclick:() => window.askMaterial(o,k)}))),
+    route(o).includes("verzinken") && o.verzinker && stepState(o,"verzinken") === 2 && el("div",{textContent:`Verzinker: verschickt ${fmtDate(o.verzinker.versand)}, zurück ${fmtTime(o.st.verzinken.ende)}`}),
     route(o).includes("verzinken") && el("div",{className:"row"},
       el("span",{className:"grow",textContent:"Angebotsnummer Verzinkerei: " + (o.verzinkerei_offerte || "noch nicht erfasst")}),
       (mayBook("verzinken") || document.body.classList.contains("office-user")) && window.askGalv && el("button",{type:"button",textContent:o.verzinkerei_offerte ? "Angebotsnummer ändern" : "Angebotsnummer eingeben",onclick:() => window.askGalv(o)})),
@@ -346,7 +406,8 @@ function renderOrder(v){
     ...(o.notizen || []).map(n => el("div",{className:"entry"}, el("div",{className:"muted",textContent:`${fmtTime(n.zeit)} · ${n.wer}`}), el("div",{className:"address",textContent:n.text})))));
   const label = drawLabel(o);
   v.append(el("div",{className:"panel"}, el("h2",{textContent:"QR-Etikette"}), label,
-    downloads && el("button",{textContent:"Etikette speichern (zum Drucken)",onclick:() => label.toBlob(async b => {
+    window.printLabel && el("button",{type:"button",className:"primary",textContent:"Etikett drucken",onclick:() => window.printLabel(o)}),
+    downloads && el("button",{textContent:"Als Bild speichern",onclick:() => label.toBlob(async b => {
       try { await downloads.save({filename:`Etikette_${String(o.nr).replace(/[^\w-]+/g,"_")}.png`,data:b}); } catch (e) { if (e.code !== "declined") say("Speichern hat nicht geklappt."); } })})));
   v.append(el("div",{className:"row"}, el("button",{className:"primary office",textContent:"Auftrag bearbeiten",onclick:() => go("edit",o.id)}), el("button",{className:"office",textContent: o.express ? "Express entfernen" : "Als Express markieren", onclick: async () => {
     try { await db.collection("auftraege").doc(o.id).update({express:!o.express}); } catch { say("Nicht gespeichert. Prüfe Verbindung und Schreibrecht."); }
@@ -356,17 +417,44 @@ function renderOrder(v){
   }})));
 }
 
+// The label always has the same layout, drawn for the size the admin has set: number, customer, both dates and the QR code.
+// Upright labels have the code below the text, wide ones beside it.
 function drawLabel(o){
-  const c = el("canvas",{id:"qr",width:440,height:o.express ? 600 : 540}), g = c.getContext("2d");
-  g.fillStyle = "#fff"; g.fillRect(0,0,c.width,c.height); g.fillStyle = "#000"; g.textAlign = "center";
+  const size = window.labelSize || {breite:62,hoehe:100}, PX = 16;   // 16 dots per mm is finer than any label printer
+  const W = Math.round(size.breite * PX), H = Math.round(size.hoehe * PX), pad = 3 * PX, wide = W > H * 1.15;
+  const c = el("canvas",{id:"qr",width:W,height:H}), g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0,0,W,H);
+  const band = o.express ? Math.round(Math.min(H * .13, 14 * PX)) : 0;
+  if (band) {
+    // Black, because most label printers know no other colour.
+    g.fillStyle = "#000"; g.fillRect(0,0,W,band); g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle";
+    g.font = `bold ${Math.round(band * .72)}px Arial, sans-serif`; g.fillText("EXPRESS", W/2, band/2 + band*.04, W - 2*pad);
+  }
+  const top = band + pad, free = H - top - pad;
+  const qr = Math.round(wide ? Math.min(free, W * .45) : Math.min(W - 2*pad, free * .56));
+  const textW = wide ? W - qr - 3*pad : W - 2*pad, textH = wide ? free : free - qr - pad;
+  g.fillStyle = "#000"; g.textAlign = "left"; g.textBaseline = "alphabetic";
+  // Shrinks a text until it fits; what still does not fit ends with "…".
+  const line = (text, x, y, width, height, bold) => {
+    let px = height;
+    const set = () => { g.font = `${bold ? "bold " : ""}${Math.round(px)}px Arial, sans-serif`; };
+    for (set(); px > height * .6 && g.measureText(text).width > width; set()) px *= .95;
+    if (g.measureText(text).width > width) { while (text && g.measureText(text + "…").width > width) text = text.slice(0,-1); text += "…"; }
+    g.fillText(text, x, y);
+  };
+  const u = textH / 100, half = (textW - pad) / 2;
+  line(String(o.nr), pad, top + 30*u, textW, Math.min(38*u, textW * .4), true);
+  line(o.kunde, pad, top + 52*u, textW, Math.min(17*u, textW * .16), true);
+  [["Liefertermin",o.termin],["Lasertermin",o.lasertermin]].forEach(([name,date],i) => {
+    const x = pad + i * (half + pad);
+    line(name, x, top + 74*u, half, Math.min(11*u, half * .17), false);
+    line(fmtDate(date) || "–", x, top + 94*u, half, Math.min(17*u, half * .2), true);
+  });
   if (window.qrcode) {
     const q = qrcode(0,"M"); q.addData(BASE ? BASE + "#" + o.id : o.id); q.make();
-    const n = q.getModuleCount(), s = Math.floor(400 / n), off = (440 - n*s) / 2;
-    for (let y=0;y<n;y++) for (let x=0;x<n;x++) if (q.isDark(y,x)) g.fillRect(off+x*s, off+y*s, s, s);
+    const n = q.getModuleCount(), s = Math.floor(qr / n), left = wide ? W - pad - n*s : Math.round((W - n*s) / 2), y0 = wide ? top + Math.round((free - n*s) / 2) : H - pad - n*s;
+    for (let y=0;y<n;y++) for (let x=0;x<n;x++) if (q.isDark(y,x)) g.fillRect(left+x*s, y0+y*s, s, s);
   }
-  g.font = "bold 40px sans-serif"; g.fillText(o.nr,220,470,420);
-  g.font = "26px sans-serif"; g.fillText(o.kunde,220,510,420);
-  if (o.express) { g.fillStyle = "#d6201f"; g.fillRect(0,530,440,70); g.fillStyle = "#fff"; g.font = "bold 48px sans-serif"; g.fillText("EXPRESS",220,582); }
   return c;
 }
 
@@ -401,7 +489,7 @@ async function autoBook(o){
   try { await ref.update({st:{[k]:patch}}); }
   catch { delete lastScan[key]; return result("warn",`${o.nr}: NICHT gebucht. Prüfe Verbindung und Schreibrecht.`); }
   if (!start) setTimeout(() => afterDone(o.id,k));
-  result(open.length ? "warn" : "good", `${o.nr}: ${name} ${start ? (paused ? "läuft wieder" : "gestartet") : "fertig ✓"}` + (open.length ? ` (vorher noch offen: ${open.join(", ")})` : ""),
+  result(open.length ? "warn" : "good", `${o.nr}: ${name} ${k === "verzinken" ? (start ? "zum Verzinker geschickt" : "zurück ✓") : start ? (paused ? "läuft wieder" : "gestartet") : "fertig ✓"}` + (open.length ? ` (vorher noch offen: ${open.join(", ")})` : ""),
     async () => { try { await ref.update({st:{[k]:before}}); delete lastScan[key]; result("warn",`${o.nr}: Buchung zurückgenommen.`); } catch { say("Zurücknehmen hat nicht geklappt."); } });
 }
 

@@ -17,7 +17,7 @@ Ich bin kein Programmierer: Änderungen kurz und verständlich erklären.
 - `ANLEITUNG.md` – Anleitung für Benutzer. Bei Änderungen am Verhalten mit nachführen.
 - `Caddyfile` – Beispiel für HTTPS mit Caddy.
 
-Datenbank-Tabellen: `users` (`station` = Standard, `stations` = feste Stationen bei `locked`), `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung), `offers` (Offerten), `customers` (Name, Adresse, `kontakte` als JSON-Liste; wird beim Speichern eines Auftrags nachgeführt; im Auftrag steht die Kontaktperson in `telefon`).
+Datenbank-Tabellen: `users` (`station` = Standard, `stations` = feste Stationen bei `locked`), `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung), `offers` (Offerten), `settings` (Einstellungen als JSON: `automatik`, `etikett`, `automatik_stand`), `customers` (Name, Adresse, `kontakte` als JSON-Liste; wird beim Speichern eines Auftrags nachgeführt; im Auftrag steht die Kontaktperson in `telefon`).
 Material von Scheren/Sägen steht im Auftrag unter `material`.
 Neue Spalten nur über `migrate()` in `server.py`, damit bestehende Datenbanken weiter funktionieren.
 
@@ -45,6 +45,13 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 - Rollen: Admin, Büro, Werkstatt, Buchhaltung (Rechte-Tabelle in `ANLEITUNG.md`, Abschnitt 4)
 - Auftragsnummer fortlaufend automatisch (höchste + 1), nicht änderbar
 - Zeiterfassung: Start, Pause, Weiter, Fertig; Zeit zählt für die Person, die gestartet/fortgesetzt hat
+- Automatische Pause/Feierabend (`run_automation`): Zeiten stellt der Admin unter «Einstellungen» ein, Standard aus. Hält laufende Zeiten zur
+  eingestellten Uhrzeit an (`times.auto`), nach der Pause geht es weiter (`st.<station>.auto_bis`/`auto_wer`), nach Feierabend nicht; holt nach, wenn der Server aus war
+- Verzinken ist extern: `verzinker` = {versand, erwartet} im Auftrag, «weg» solange die Station gestartet und nicht fertig ist; keine Zeiterfassung dabei. Reihenfolge der Stationen bleibt frei
+- Etikett: festes Layout in `drawLabel` (app.js), Grösse in mm aus den Einstellungen, Druck über den Browser
+- Ähnliche Kunden: nur Hinweis beim Tippen (`similarNames` in app.js), nie blockieren
+- `lieferart` «Liefern»/«Abholung» im Auftrag, Pflicht beim Erfassen; ältere Aufträge ohne
+- Lagerort vorgewählt: zuletzt Kanten oder Lasern fertig = Halle 2, sonst Halle 1
 - Scan-Verhalten pro Benutzer, stellt nur der Admin unter «Benutzer» um (auf der Hauptseite für niemanden sichtbar)
 - Excel pro Auftrag: alle Stationen, auf Minuten gerundet
 - Nach der letzten Station: Lagerort (Halle 1, Halle 2, Kleinteile H1, Kleinteile H2, Draussen),
@@ -58,8 +65,8 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 - Testanleitung: https://claude.ai/artifact/65T4TF1pCxfGUspkN66kcU
 
 ## Offen
-- Nächstes Mal bauen (von Michael gewünscht, noch nicht umgesetzt):
-  - Lagerort-Vorschlag: wird der Auftrag mit Kanten oder Lasern als letzter Station fertig, Standard «Halle 2», sonst «Halle 1»
-  - Beim Erfassen eines Auftrags wählen: «Liefern» oder «Abholung»
+- Langfristig (von Michael gewünscht): Zeitstempel vereinheitlichen. Heute `times` in Sekunden, im Auftrags-JSON (`st.start`, `st.ende`,
+  `notizen.zeit`, `ausgeliefert.zeit`, `erstellt`) in Millisekunden, `auto_bis` in Sekunden. Braucht eine Umrechnung der bestehenden Daten in `migrate()`
+- Etikettendrucker: Modell noch unbekannt; danach allenfalls Direktdruck ohne Druckfenster (ZPL)
 - Heimnetz-Modus mit echtem Handy testen (Foto-Scan)
 - Vor echtem Firmeneinsatz: HTTPS einrichten, Prüfung durch IT

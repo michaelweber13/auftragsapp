@@ -65,16 +65,29 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 | Zeiten korrigieren | ja | nein | nein | ja |
 | Transportplan ansehen | ja | ja | ja | ja |
 | Transport planen, Reihenfolge ändern | ja | ja | ja | nein (nur ansehen) |
+| Zum Verzinker schicken, zurückmelden | ja | ja | ja (mit Station Verzinken) | nein (nur ansehen) |
+| Etikett drucken | ja | ja | ja | ja |
 | Benutzer und Stationen verwalten | ja | nein | nein | nein |
+| Einstellungen (Pause, Feierabend, Etikett) | ja | nein | nein | nein |
 
 Passwort des Admins vergessen: `python3 server.py passwort admin`.
 Eine Anmeldung gilt 12 Stunden. Nach 5 Fehlversuchen ist ein Name 15 Minuten gesperrt.
 
 ## Zeiterfassung
 Dafür stellt der Admin beim Benutzer «Scan: Start, dann Fertig» ein. «Pause» und «Weiter» gibt es beim Auftrag.
-Die Zeit zählt für die Person, die gestartet bzw. fortgesetzt hat. Pausen müssen gedrückt werden,
-sonst läuft die Zeit weiter (auch über Nacht). «1 Scan = Fertig» erfasst keine Zeit.
+Die Zeit zählt für die Person, die gestartet bzw. fortgesetzt hat. Ohne die Automatik (siehe unten)
+müssen Pausen gedrückt werden, sonst läuft die Zeit weiter (auch über Nacht). «1 Scan = Fertig» erfasst keine Zeit.
 «Zurücksetzen» nimmt die Zeit aus dem Total; sie bleibt als «verworfen» sichtbar.
+
+**Automatische Pause und Feierabend** (Knopf «Einstellungen», nur Admin): Pausen mit Von, Bis und Wochentagen sowie den
+Feierabend pro Wochentag eintragen und «Automatik einschalten» ankreuzen. Am Anfang ist sie ausgeschaltet.
+- Zu Beginn einer Pause werden alle laufenden Zeiten angehalten, am Ende laufen sie für dieselbe Person weiter
+  (abschaltbar mit «Nach der Pause automatisch weiterlaufen lassen»).
+- Am Feierabend werden alle laufenden Zeiten angehalten. Am nächsten Tag drückt man beim Auftrag «Weiter» oder scannt.
+- Wer in der Pause oder nach Feierabend weiterarbeitet, drückt «Weiter». Diese Zeit läuft dann bis zur nächsten
+  eingestellten Pause oder zum nächsten Feierabend, also **Überstunden selber beenden**.
+- War der Server aus, holt er alles nach, mit der eingestellten Uhrzeit. Die Uhr des Server-PCs muss stimmen.
+- Bei den Zeiten steht «automatische Pause» oder «automatischer Feierabend» als Hinweis, im Protokoll das Login «automatik».
 
 Unter **«Zeiten»** steht pro Auftrag eine Zeile mit Kunde, Auftrag, Offerte und Liefertermin; ein Klick darauf zeigt
 Status, Lagerort, Total, die Stunden pro Station und alle Einträge. Das Suchfeld oben findet Auftrag, Offerte, Kunde, Mitarbeiter und Station. Die Buchhaltung
@@ -95,16 +108,29 @@ Verworfene Zeiten lassen sich nicht korrigieren.
   Lieferadresse übernommen, und das Feld «Kontaktperson» schlägt die Kontakte dieses Kunden vor.
   Unter «Kunden» (Admin und Büro) lassen sich Kunden anlegen und pro Kunde mehrere Kontaktpersonen
   (Name, Funktion, Telefon, E-Mail) erfassen. Neue Kunden, Adressen und Kontaktpersonen aus Aufträgen werden gemerkt.
+- **Ähnlicher Kunde:** Gleicht der eingetippte Name einem bekannten Kunden (z. B. «Müller AG» und «Mueller Metallbau AG»),
+  erscheint ein gelber Hinweis. Ein Klick auf den Namen übernimmt den bekannten Kunden. Speichern geht trotzdem.
+- **Liefern oder Abholung:** Beim Erfassen eines Auftrags wählen (Pflicht). Aufträge zum Abholen stehen in der
+  Transportplanung nicht in der Tour, sondern unten unter «Wird abgeholt», sobald sie fertig sind.
 - **Material:** Wird Scheren oder Sägen als fertig gemeldet, öffnet sich ein Fenster für das verwendete Material:
   Stahl, CNS oder Alu ankreuzen, genauer beschreiben ist freiwillig («Später eintragen» geht auch, dann beim
   Auftrag «Material ändern»). Das Material steht in der Excel-Datei der Zeiten.
-- Bei der Lagerung ist die Anzahl schon auf 1 gesetzt.
+- Bei der Lagerung ist die Anzahl schon auf 1 gesetzt. Als Lagerort ist «Halle 2» vorgewählt, wenn der Auftrag beim
+  Kanten oder Lasern fertig wurde, sonst «Halle 1». Beides lässt sich ändern.
 - **Notizen:** Beim Erfassen kann eine erste Notiz mitgegeben werden. Danach kann jede Person beim Auftrag mit
   «Notiz hinzufügen» weitere anfügen. Notizen bleiben mit Zeit und Name beim Auftrag stehen, auch wenn er fertig ist,
   und lassen sich nicht löschen. Die neueste steht auch in der Auftragsliste und alle stehen im Stunden-Excel.
 - **Verzinken:** Direkt daneben steht immer das Feld «Angebotsnummer Verzinkerei».
   Sie lässt sich auch später beim Auftrag eingeben oder ändern.
   Sie ist über die Suche auffindbar und steht im Stunden-Excel.
+- **Beim Verzinker (extern):** Beim Auftrag «Zum Verzinker» drücken, Versanddatum und freiwillig «Zurück erwartet» angeben.
+  Der Auftrag zeigt dann «Beim Verzinker seit …» und steht in der Liste «Beim Verzinker» (Knopf oben), das älteste
+  Versanddatum zuerst; überfällige sind rot. «Zurück vom Verzinker» meldet die Station fertig. Ein Scan bei der Station
+  Verzinken schickt den Auftrag mit dem heutigen Datum weg, der zweite meldet ihn zurück. Solange er weg ist, zählt keine Arbeitszeit.
+- **Etikett drucken:** Knopf oben beim Auftrag. Festes Layout mit Auftragsnummer, Kunde, Liefertermin, Lasertermin und QR-Code.
+  Die Grösse stellt der Admin unter «Einstellungen» ein (am Anfang 62 × 100 mm). Im Druckfenster den Etikettendrucker und
+  dieselbe Papiergrösse wählen, Ränder «Keine», Skalierung 100 %. Mit «Als PDF speichern» entsteht ein PDF.
+- **Station entfernen:** Läuft an einer Station, die aus dem Auftrag gelöscht wird, noch eine Zeit, wird sie in diesem Moment beendet.
 - Stationen: Lasern, Kanten, Schweissen, Entgraten, Zusammenbauen, Grundieren, Verzinken, Bohren/Senken,
   Gewindeschneiden, Scheren, Trowalisieren, Walzen, Sägen. Für die Reihenfolge ab 10 die zweistellige Zahl eintippen.
 - **Optionen neben den Stationen** (immer sichtbar, eckige Kästchen, pro Station nur eines ankreuzbar):
