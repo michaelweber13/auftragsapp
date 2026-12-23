@@ -168,9 +168,15 @@ Verworfene Zeiten lassen sich nicht korrigieren.
   gespeichert und kommt ins Protokoll. Die Buchhaltung sieht den Plan nur an (keine Knöpfe).
   «Drucken» gibt eine Tourenliste ohne Knöpfe in dieser Reihenfolge aus.
 - **Offerten** (Menü «Offerten»; Admin und Büro schreiben, Buchhaltung sieht sie an): «Neue Offerte», Kunde
-  wählen (Adresse und Kontakt werden übernommen), Betreff, Positionen mit Beschreibung, Menge, Einheit und Preis.
-  Rabatt und MWST (Standard 8.1 %) lassen sich anpassen; das Total wird auf 5 Rappen gerundet. Die Nummer wird
-  fortlaufend vergeben. «Drucken / PDF» gibt die Offerte als Brief aus, oben bleibt Platz für das Firmen-Briefpapier.
+  wählen (Adresse und Kontakt werden übernommen), Betreff und dann eine von zwei Arten:
+  «Positionen mit Preisen» (Beschreibung, Menge, Einheit, Preis) oder «Nur Text mit Gesamtpreis» (freier Text und ein
+  einziger Preis, wahlweise exkl. oder inkl. MWST). Bei den Positionen darf die Menge leer bleiben, dann gilt der Preis fest
+  für die ganze Position; «+ Textzeile» fügt eine Zeile ohne Menge und Preis ein, z. B. einen Zwischentitel.
+  Rabatt und MWST (Standard 8.1 %) lassen sich anpassen; das Total wird auf 5 Rappen gerundet.
+  Die Nummer beginnt mit dem Jahr, und jede Person hat ihre eigenen: z. B. 26-1000, 26-1001 … für die erste und 26-2000,
+  26-2001 … für die zweite. Zugeteilt wird bei der ersten Offerte, die jemand speichert; der Admin kann es unter
+  «Benutzer» bei der Person («Offertennummern») ändern. Im neuen Jahr geht es wieder bei 27-1000 bzw. 27-2000 los.
+  Ältere Offerten behalten ihre Nummer. «Drucken / PDF» gibt die Offerte als Brief aus, oben bleibt Platz für das Firmen-Briefpapier.
   «Auftrag daraus erstellen» öffnet einen neuen Auftrag mit Kunde, Adresse, Kontakt und Offertennummer;
   nach dem Speichern steht die Offerte auf «Angenommen» mit der Auftragsnummer. Alles kommt ins Protokoll.
 - **Hell / Dunkel:** Der Schalter unten im Menü, am Handy unter «Mehr». Die Wahl gilt für dieses Gerät.
