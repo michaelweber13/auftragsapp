@@ -51,6 +51,8 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 - Rollen: Admin, Büro, Werkstatt, Buchhaltung (Rechte-Tabelle in `ANLEITUNG.md`, Abschnitt 4)
 - Auftragsnummer fortlaufend automatisch (höchste + 1), nicht änderbar
 - Zeiterfassung: Start, Pause, Weiter, Fertig; Zeit zählt für die Person, die gestartet/fortgesetzt hat
+- Zeiten korrigieren (von Michael gewünscht): nur die gebrauchte Zeit eingeben, keine Uhrzeiten. Steht in `times.dauer` (Sekunden, sonst NULL), `start`/`stop` bleiben wie gestoppt;
+  Stunden immer mit `worked()` berechnen, nie `stop - start`
 - Automatische Pause/Feierabend (`run_automation`): Zeiten stellt der Admin unter «Einstellungen» ein, Standard aus. Hält laufende Zeiten zur
   eingestellten Uhrzeit an (`times.auto`), nach der Pause geht es weiter (`st.<station>.auto_bis`/`auto_wer`), nach Feierabend nicht; holt nach, wenn der Server aus war
 - Verzinken und Pulverbeschichten sind extern (`OUTSIDE` in server.py und app.js): `verzinker`/`beschichter` = {versand, erwartet}, geplanter Termin `verzinken_termin`/`pulver_termin` (freiwillig, beim Erfassen); «weg» solange die Station gestartet und nicht fertig ist; keine Zeiterfassung dabei. Reihenfolge der Stationen bleibt frei

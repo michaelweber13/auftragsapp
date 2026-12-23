@@ -1,5 +1,5 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-23.5";   // same value as in server.py
+const VERSION = "2026-12-23.6";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -429,116 +429,138 @@ const VERSION = "2026-12-23.5";   // same value as in server.py
 
   // ---- times, for accounting ----
   const hours = s => { const m = Math.round(s/60); return `${Math.floor(m/60)}:${String(m%60).padStart(2,"0")} h`; };
-  const when = t => new Date(t*1000).toLocaleString("de-CH",{day:"2-digit",month:"2-digit",year:"2-digit",hour:"2-digit",minute:"2-digit"});
   const cell = (text, className) => el("td",{textContent:text, className:className || ""});
   const table = (head, rows, className) => el("div",{className:"tablebox"}, el("table",{className:className || ""},
     el("thead",{}, el("tr",{}, ...head.map(h => el("th",{textContent:h})))), el("tbody",{}, ...rows)));
 
   function showTimes(){
     const accounting = me.role === "buchhaltung";
-    const search = el("input",{type:"search",className:"grow",placeholder:"Suchen: Auftrag, Offerte, Kunde, Lagerort, Mitarbeiter, Station",ariaLabel:"Zeiten durchsuchen"});
+    let rows = [], tab = "fertig", openKey = "";
+    const box = el("div",{className:"stackwide"});
+    const search = el("input",{type:"search",placeholder:"Auftrag, Offerte, Kunde, Mitarbeiter, Station",ariaLabel:"Zeiten durchsuchen",autocomplete:"off"});
     const from = el("input",{type:"date",ariaLabel:"Von"}), to = el("input",{type:"date",ariaLabel:"Bis"});
-    const status = accounting ? null : select("Welche Aufträge", [["fertig","Fertige Aufträge"],["laufend","Laufende Aufträge"],["","Alle Aufträge"]], "fertig", () => load());
-    const order = select("Sortieren nach", [["lager","Lagerort"],["termin","Liefertermin"],["nr","Auftragsnummer"],["kunde","Kunde"],["stunden","Stunden"]], "lager", () => draw());
-    const link = el("a",{className:"btn",textContent:"Als Excel-Datei (CSV)"}), summary = el("p",{className:"muted"}), box = el("div");
-    const opened = new Set();
-    let rows = [];
-    const sum = list => list.reduce((n,r) => n + (r.void ? 0 : r.seconds), 0);
+    const own = el("span",{className:"row",hidden:true}, from, "bis", to);
+    const period = select("Zeitraum", [["","Ganzer Zeitraum"],["woche","Diese Woche"],["monat","Dieser Monat"],["letzter","Letzter Monat"],["eigen","Von – bis"]], "", () => setPeriod());
+    const sort = select("Sortieren", [["lager","Nach Lagerort"],["termin","Nach Liefertermin"],["nr","Nach Auftragsnummer"],["kunde","Nach Kunde"],["stunden","Nach Stunden"]], "lager", () => draw());
+    const link = el("a",{className:"btn",textContent:"Als Excel sichern (CSV)"}), total = el("b"), tabs = el("nav",{className:"tabs",ariaLabel:"Welche Aufträge"}), list = el("div",{className:"stackwide"});
 
-    function draw(){
-      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    function setPeriod(){
+      const t = today(), day = d => new Date(d - d.getTimezoneOffset()*6e4).toISOString().slice(0,10), [y,m] = t.split("-").map(Number);
+      const range = {"":["",""], woche:[addDays(t, 1 - (new Date(t + "T12:00").getDay() || 7)), t], monat:[t.slice(0,8) + "01", t], letzter:[day(new Date(y,m-2,1)), day(new Date(y,m-1,0))]}[period.value];
+      own.hidden = period.value !== "eigen";
+      if (range) [from.value, to.value] = range;
+      load();
+    }
+
+    // Whole minutes per station, as in the Excel file, so that the parts always add up to the total.
+    const minutes = l => Math.round(l.reduce((n,r) => n + (r.void ? 0 : r.seconds), 0) / 60);
+    const clock = m => `${Math.floor(m/60)}:${String(m%60).padStart(2,"0")}`;
+    const byStation = entries => [...new Set(entries.filter(r => !r.void).map(r => r.station))].map(name => { const l = entries.filter(r => r.station === name && !r.void); return {name, art:l[0].art, list:l, min:minutes(l)}; });
+    const sum = x => x.reduce((n,y) => n + y.min, 0);
+    // One entry per order; "id" is empty for a deleted one.
+    function timeOrders(){
       const groups = new Map();
-      for (const r of rows) {
-        const key = r.nr + "\u0000" + r.kunde;
-        (groups.get(key) || groups.set(key,[]).get(key)).push(r);
-      }
-      // A search word may match the order or any of its entries; the whole order is shown.
-      const shown = [...groups].filter(([,list]) => {
-        const text = [list[0].nr, list[0].offerte, list[0].kunde, list[0].lagerort, ...list.flatMap(r => [r.name, r.station])].join(" ").toLowerCase();
+      for (const r of rows) { const key = r.nr + "\u0000" + r.kunde; (groups.get(key) || groups.set(key,[]).get(key)).push(r); }
+      return [...groups].map(([key,entries]) => { const stations = byStation(entries); return {key, o:entries[0], entries, stations, min:sum(stations), check:entries.some(r => r.pruefen)}; });
+    }
+    const inTab = (x, t) => t === "fertig" ? x.o.finished : t === "laufend" ? !x.o.finished && !!x.o.id : true;
+    const about = o => [o.beschrieb, o.menge && o.menge + " Stk."].filter(Boolean).join(", ");
+    const placeOf = ({o}) => !o.id ? "Gelöscht" : !o.finished ? "In Arbeit" : o.ausgeliefert ? "Ausgeliefert" : o.lagerort.split(", ")[0];
+
+    function line(x){
+      const {o} = x, parts = x.stations.flatMap((s,i) => { const bad = s.list.some(r => r.pruefen), text = `${s.name} ${clock(s.min)}` + (s.list.some(r => !r.stop) ? " (läuft)" : ""); return [i ? ", " : "", bad ? el("b",{className:"late",textContent:text}) : text]; });
+      return el("button",{type:"button",className:"order time",onclick:() => { openKey = x.key; draw(); window.scrollTo(0,0); }},
+        el("span",{className:"nr",textContent:o.nr}), el("span",{className:"who"}, el("b",{textContent:o.kunde}), el("span",{className:"sub",textContent:about(o)})),
+        el("span",{className:"mid"}, el("span",{}, ...(parts.length ? parts : ["Nur verworfene Zeiten"])), x.check && el("span",{className:"late",textContent:"Eine Zeit über 12 Stunden"})),
+        el("span",{className:"date",textContent:fmtDate(o.termin)}), el("span",{className:"hours" + (x.check ? " late" : ""),textContent:clock(x.min)}), icon("right"));
+    }
+    const block = (title, l, late) => l.length > 0 && el("section",{className:"group"}, el("h2",{className:"withsum" + (late ? " late" : "")}, el("span",{textContent:`${title} (${l.length})`}), el("span",{textContent:clock(sum(l)) + " h"})), el("div",{className:"rows"}, ...l.map(line)));
+
+    function drawList(){
+      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean), all = timeOrders();
+      const found = all.filter(({o,entries}) => {
+        const text = [o.nr, o.offerte, o.kunde, o.beschrieb, o.lagerort, ...entries.flatMap(r => [r.name, r.station])].join(" ").toLowerCase();
         return words.every(w => text.includes(w));
-      }).sort(([,a],[,b]) => compare(a, b));
-      summary.textContent = shown.length ? `${shown.length} ${shown.length === 1 ? "Auftrag" : "Aufträge"} · Total ${hours(sum(shown.flatMap(([,l]) => l)))}` : "Keine Zeiten gefunden.";
-      const lines = [];
-      for (const [key,list] of shown) {
-        const open = opened.has(key), o = list[0];
-        const toggle = () => { open ? opened.delete(key) : opened.add(key); draw(); };
-        lines.push(el("tr",{className:"order-line" + (open ? " open" : ""),tabIndex:0,onclick:toggle,onkeydown:e => { if (e.key === "Enter") toggle(); }},
-          cell(o.kunde), cell((open ? "▾ " : "▸ ") + o.nr, "nr"), cell(o.offerte || "–"), cell(o.termin ? o.termin.split("-").reverse().join(".") : "–")));
-        if (open) lines.push(el("tr",{className:"detail"}, el("td",{colSpan:4}, detail(list))));
-      }
-      box.replaceChildren(shown.length ? table(["Kunde","Auftrag","Offerte","Liefertermin"], lines, "times") : "");
-    }
-    // Ties are broken by the order number, newest first.
-    function compare(a, b){
-      const x = a[0], y = b[0], byNr = String(y.nr).localeCompare(String(x.nr),"de",{numeric:true});
-      const place = o => { const i = PLACES.indexOf((o.lagerort || "").split(", ")[0]); return i < 0 ? 99 : i; };
-      switch (order.value) {
-        case "lager": return place(x) - place(y) || byNr;
-        case "termin": return (x.termin || "9999").localeCompare(y.termin || "9999") || byNr;
-        case "kunde": return String(x.kunde || "").localeCompare(y.kunde,"de") || byNr;
-        case "stunden": return sum(b) - sum(a) || byNr;
-        default: return byNr;
-      }
-    }
-
-    function detail(list){
-      const stations = [...new Set(list.map(r => r.station))];
-      const entries = list.map(r => {
-        const line = el("tr",{className: r.void ? "muted" : ""},
-          cell(r.station), cell(r.name), cell(when(r.start)), cell(r.stop ? when(r.stop) : "läuft"), cell(hours(r.void ? 0 : r.seconds), "num"),
-          cell([r.void && "verworfen", !r.void && r.seconds > 43200 && "bitte prüfen", r.edited && "korrigiert", r.stop && !r.void && {pause:"automatische Pause",feierabend:"automatischer Feierabend"}[r.auto]].filter(Boolean).join(", "), r.seconds > 43200 && !r.void ? "late" : ""),
-          el("td",{}, !r.void && el("button",{type:"button",textContent:"Korrigieren",onclick:() => correct(r, line)})));
-        return line;
       });
-      const o = list[0];
-      return el("div",{className:"stack"},
-        el("div",{className:"facts"},
-          el("span",{textContent:"Status: " + (o.ausgeliefert ? "Ausgeliefert " + when(o.ausgeliefert / 1000) : o.finished ? "Fertig, im Lager" : "Läuft")}),
-          el("span",{textContent:"Lagerort: " + (o.lagerort || "–")}),
-          el("b",{textContent:"Total: " + hours(sum(list))})),
-        o.verzinkerei && el("div",{textContent:"Angebot Verzinkerei: " + o.verzinkerei}),
-        ...Object.entries(o.material || {}).map(([k,m]) => el("div",{textContent:`Material ${NAME[k] || k}: ${materialText(m)}`})),
-        table(["Station","Mitarbeiter","Stunden"], stations.map(name => { const mine = list.filter(r => r.station === name);
-          return el("tr",{}, cell(name), cell([...new Set(mine.map(r => r.name))].join(", ")), cell(hours(sum(mine)), "num")); })),
-        table(["Station","Mitarbeiter","Start","Ende","Dauer","Hinweis",""], entries),
-        list[0].id && el("a",{className:"btn",href:`/api/orders/${list[0].id}/times.xlsx`,textContent:"Diesen Auftrag als Excel"}));
+      tabs.replaceChildren(...[["fertig","Fertige Aufträge"], ...(accounting ? [] : [["laufend","Laufende"],["","Alle"]])].map(([key,name]) => {
+        const b = el("button",{type:"button",onclick:() => { tab = key; setLink(); draw(); }}, name, key && el("span",{textContent:found.filter(x => inTab(x,key)).length}));
+        if (key === tab) b.setAttribute("aria-current","true");
+        return b;
+      }));
+      const newest = (a,b) => String(b.o.nr).localeCompare(String(a.o.nr),"de",{numeric:true});
+      const compare = {termin:(a,b) => (a.o.termin || "9999").localeCompare(b.o.termin || "9999"), kunde:(a,b) => a.o.kunde.localeCompare(b.o.kunde,"de"), stunden:(a,b) => b.min - a.min}[sort.value];
+      const shown = found.filter(x => inTab(x,tab)).sort((a,b) => compare?.(a,b) || newest(a,b)), rest = shown.filter(x => !x.check);
+      total.textContent = clock(sum(shown)) + " h";
+      const groups = sort.value === "lager" ? [...PLACES,"In Arbeit","Ausgeliefert","Gelöscht"].map(p => block(p, rest.filter(x => placeOf(x) === p))) : [block("Aufträge", rest)];
+      list.replaceChildren(...[block("Bitte prüfen", shown.filter(x => x.check), true), ...groups].filter(Boolean));
+      if (!shown.length) list.append(el("p",{className:"empty",textContent:"Keine Zeiten gefunden."}));
     }
 
-    // Start and end of one entry; the reason goes into the log together with the old and new times.
-    function correct(r, line){
-      if (line.nextSibling?.classList?.contains("fix")) return;
-      const local = t => { const d = new Date(t*1000 - new Date(t*1000).getTimezoneOffset()*6e4); return d.toISOString().slice(0,16); };
-      const input = (label, t) => el("input",{type:"datetime-local",step:60,ariaLabel:label,value:t ? local(t) : "",max:local(Date.now()/1000)});
-      const start = input("Start", r.start), stop = input("Ende", r.stop), reason = el("input",{required:true,maxLength:300,placeholder:"z.B. Pause vergessen",ariaLabel:"Grund"});
-      stop.required = !!r.stop;
+    const span = r => { const d = t => new Date(t*1000), time = t => d(t).toLocaleTimeString("de-CH",{hour:"2-digit",minute:"2-digit"}), day = t => d(t).toLocaleDateString("de-CH",{weekday:"short",day:"2-digit",month:"2-digit",year:"numeric"}).replace(".,",",");
+      return `${day(r.start)}, ${time(r.start)} ` + (r.stop ? "bis " + (day(r.stop) === day(r.start) ? "" : day(r.stop) + ", ") + time(r.stop) : "bis jetzt"); };
+    function entry(r, x){
+      const hints = [!r.stop && "läuft", r.pruefen && "bitte prüfen", r.edited && "korrigiert", r.stop && {pause:"automatische Pause",feierabend:"Feierabend"}[r.auto]].filter(Boolean);
+      return el("div",{className:"timeentry" + (r.void ? " muted" : "")}, el("span",{className:"name",textContent:r.name}), el("span",{className:"span",textContent:(r.void ? r.station + ", " : "") + span(r)}),
+        el("span",{className:"hints"}, ...hints.map(h => el("span",{className:"pill" + (h === "bitte prüfen" ? " bad" : ""),textContent:h}))),
+        el("span",{className:"hours",textContent:r.void ? "–" : clock(minutes([r]))}),
+        !r.void && el("button",{type:"button",className:"quiet",title:"Zeit korrigieren",ariaLabel:`Zeit korrigieren: ${r.station}, ${r.name}`,onclick:() => correct(r)}, icon("pen")));
+    }
+    function drawOrder(x){
+      const {o} = x, gone = x.entries.filter(r => r.void), people = [...new Set(x.entries.filter(r => !r.void).map(r => r.name))].map(name => ({name, min:minutes(x.entries.filter(r => r.name === name))})).sort((a,b) => b.min - a.min);
+      const facts = [["Status", !o.id ? "Gelöscht" : o.ausgeliefert ? "Ausgeliefert " + new Date(o.ausgeliefert).toLocaleDateString("de-CH",{day:"2-digit",month:"2-digit",year:"numeric"}) : o.finished ? "Fertig im Lager" : "Läuft"], ["Lagerort", o.lagerort], ["Liefertermin", fmtDate(o.termin)], ["Offerte", o.offerte], ["Angebot Verzinkerei", o.verzinkerei],
+        ...Object.entries(o.material || {}).map(([k,m]) => ["Material " + (NAME[k] || k), materialText(m)])].filter(([,v]) => v);
+      const pair = (a, b) => el("div",{className:"pair"}, el("span",{textContent:a}), el("span",{textContent:b}));
+      return [
+        el("div",{className:"row"}, el("button",{type:"button",className:"back",onclick:() => { openKey = ""; draw(); }}, icon("left"), "Zeiten"), el("span",{className:"grow"}),
+          o.id && el("button",{type:"button",textContent:"Auftrag öffnen",onclick:() => go("order",o.id)}), o.id && el("a",{className:"btn",href:`/api/orders/${o.id}/times.xlsx`,textContent:"Diesen Auftrag als Excel"})),
+        el("div",{className:"title timetitle"}, el("div",{}, el("h1",{textContent:`${o.nr} · ${o.kunde}`}), el("div",{textContent:about(o)}), (from.value || to.value) && el("div",{className:"sub",textContent:"Nur Zeiten " + [from.value && "ab " + fmtDate(from.value), to.value && "bis " + fmtDate(to.value)].filter(Boolean).join(" ")})), el("div",{className:"sumbig"}, el("span",{className:"sub",textContent:"Total"}), el("b",{textContent:clock(x.min) + " h"}))),
+        el("div",{className:"timecols"},
+          el("div",{className:"rows"}, ...x.stations.map(s => el("section",{className:"timestation"},
+              el("h2",{}, el("span",{}, s.name, s.art && el("span",{className:"muted",textContent:" " + s.art})), el("span",{className:"hours",textContent:clock(s.min) + " h"})), ...s.list.map(r => entry(r, x)))),
+            gone.length > 0 && el("details",{className:"timestation gone"}, el("summary",{}, el("span",{textContent:gone.length === 1 ? "1 verworfene Zeit" : `${gone.length} verworfene Zeiten`}), icon("down")), ...gone.map(r => entry(r, x)))),
+          el("div",{className:"stackwide"}, fold("time-people", "Nach Mitarbeiter", wide(), ...people.map(p => pair(p.name, clock(p.min) + " h"))), fold("time-facts", "Angaben", wide(), ...facts.map(([a,b]) => pair(a, b)))))];
+    }
+
+    const head = [el("div",{className:"row"}, el("h1",{className:"grow",textContent:"Zeiten"}), link),
+      el("div",{className:"tabline"}, tabs, el("div",{className:"sumbig small"}, el("span",{className:"sub",textContent:"Total"}), total)),
+      el("div",{className:"timefilter"}, el("label",{className:"search"}, el("span",{}, icon("search")), search), period, sort), own, list];
+    function draw(){
+      const x = openKey && timeOrders().find(y => y.key === openKey);
+      if (x) return box.replaceChildren(...drawOrder(x));
+      openKey = "";
+      if (list.parentNode !== box) box.replaceChildren(...head);
+      drawList();
+    }
+
+    // The time really needed, in hours and minutes. Recorded start and end stay visible; reason, old and new time go into the log.
+    function correct(r){
+      const old = minutes([r]);
+      const number = (value, max, label) => el("input",{type:"number",inputMode:"numeric",min:0,max,step:1,value,ariaLabel:label,onfocus:e => e.target.select()});
+      const h = number(Math.floor(old/60), 99, "Stunden"), m = number(old%60, 5940, "Minuten"), reason = el("input",{required:true,minLength:3,maxLength:300,placeholder:"z.B. Pause vergessen"});
       const error = el("div",{className:"late",role:"alert"});
-      const seconds = v => v ? Math.floor(new Date(v).getTime() / 1000) : null;
-      const row = el("tr",{className:"fix"});
-      const f = el("form",{className:"panel"},
-        el("b",{textContent:`Zeit korrigieren: ${r.station} · ${r.name}`}),
-        el("div",{className:"grid"}, el("label",{},"Start",start), el("label",{},r.stop ? "Ende" : "Ende (leer lassen, wenn noch am Arbeiten)",stop)),
+      const f = el("form",{},
+        el("div",{className:"muted",textContent:`Auftrag ${r.nr}, ${r.kunde}. Gestoppt: ${span(r)}`}),
+        !r.stop && el("div",{className:"similar",textContent:"Diese Zeit läuft noch. Beim Speichern wird sie beendet, die Station steht danach auf «Pausiert»."}),
+        el("div",{}, el("b",{textContent:"Gebrauchte Zeit"}), el("div",{className:"needed"}, el("label",{}, h, "Std."), el("label",{}, m, "Min."), el("span",{className:"muted",textContent:`bisher ${clock(old)} h`}))),
         el("label",{},"Grund (kommt ins Protokoll)",reason), error,
-        el("div",{className:"row"}, el("button",{className:"primary",textContent:"Korrektur speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => row.remove()})));
+        el("div",{className:"row"}, el("button",{className:"primary",textContent:"Korrektur speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => d.close()})));
       f.onsubmit = async e => {
         e.preventDefault(); error.textContent = "";
-        try { await api("PATCH",`/api/times/${r.entry}`,{start:seconds(start.value),stop:seconds(stop.value),grund:reason.value}); say("Zeit korrigiert"); await load(); refresh(); }
+        if (!h.value && !m.value) { error.textContent = "Bitte die gebrauchte Zeit eingeben."; return h.focus(); }
+        try { await api("PATCH",`/api/times/${r.entry}`,{minuten:Number(h.value || 0) * 60 + Number(m.value || 0),grund:reason.value}); d.close(); say("Zeit korrigiert"); await load(); refresh(); }
         catch (x) { error.textContent = x.message; }
       };
-      row.append(el("td",{colSpan:7}, f));
-      line.after(row); start.focus();
+      const d = dialog(`${r.station}, ${r.name}`, true, f);
+      h.focus();
     }
 
+    function setLink(){ link.href = `/api/times.csv?from=${from.value}&to=${to.value}&status=${accounting ? "fertig" : tab}`; }
     async function load(){
-      const q = `?from=${from.value}&to=${to.value}&status=${status ? status.value : "fertig"}`;
-      link.href = "/api/times.csv" + q;
-      try { rows = await api("GET","/api/times" + q); draw(); } catch (x) { box.textContent = x.message; }
+      setLink();
+      try { rows = await api("GET",`/api/times?from=${from.value}&to=${to.value}`); draw(); } catch (x) { say(x.message); }
     }
     from.onchange = to.onchange = load; search.oninput = draw;
-    page("zeiten", accounting ? "Zeiten der fertigen Aufträge" : "Zeiten",
-      el("div",{className:"row"}, search),
-      el("div",{className:"row"}, el("label",{},"Sortieren nach",order), el("label",{},"Von",from), el("label",{},"Bis",to), status && el("label",{},"Anzeigen",status), link),
-      summary, el("div",{className:"card flat"}, box));
-    d_focus(search);
+    page("zeiten", "", box);
     load();
   }
   // Not on a phone, where the keyboard would cover half the page.

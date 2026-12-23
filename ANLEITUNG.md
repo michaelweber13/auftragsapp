@@ -102,17 +102,18 @@ Feierabend pro Wochentag eintragen und «Automatik einschalten» ankreuzen. Am A
 - War der Server aus, holt er alles nach, mit der eingestellten Uhrzeit. Die Uhr des Server-PCs muss stimmen.
 - Bei den Zeiten steht «automatische Pause» oder «automatischer Feierabend» als Hinweis, im Protokoll das Login «automatik».
 
-Unter **«Zeiten»** steht pro Auftrag eine Zeile mit Kunde, Auftrag, Offerte und Liefertermin; ein Klick darauf zeigt
-Status, Lagerort, Total, die Stunden pro Station und alle Einträge. Das Suchfeld oben findet Auftrag, Offerte, Kunde, Mitarbeiter und Station. Die Buchhaltung
-sieht nur fertige Aufträge (alle Stationen fertig und Lagerort erfasst); der Admin kann umschalten.
-Sortiert ist nach Lagerort (Reihenfolge Halle 1, Halle 2, Kleinteile H1, Kleinteile H2, Draussen); umstellbar auf
-Liefertermin, Auftragsnummer, Kunde oder Stunden.
+Unter **«Zeiten»** steht pro Auftrag eine Zeile mit den Stunden je Station und dem Total, gruppiert nach Lagerort (Halle 1, Halle 2,
+Kleinteile H1, Kleinteile H2, Draussen), ausgelieferte zuunterst. Umstellbar auf Liefertermin, Auftragsnummer, Kunde oder Stunden, dazu ein
+Zeitraum. Dabei zählt, wann eine Zeit begonnen hat. Das Suchfeld findet Auftrag, Offerte, Kunde, Lagerort, Mitarbeiter und Station.
+Zuoberst unter **«Bitte prüfen»** stehen Aufträge mit einer Zeit über 12 Stunden, bei der vermutlich das Beenden vergessen ging.
+Ein Klick auf den Auftrag zeigt die Einträge jeder Station, die Stunden pro Mitarbeiter, Status, Lagerort und Material.
+Die Buchhaltung sieht nur fertige Aufträge (alle Stationen fertig und Lagerort erfasst); der Admin kann umschalten.
 
-**Zeiten korrigieren** (Admin und Buchhaltung): unter «Zeiten» beim Eintrag auf «Korrigieren», Start und Ende
-anpassen und einen Grund angeben. Alte und neue Zeit und der Grund kommen ins Protokoll, der Eintrag ist danach
-als «korrigiert» markiert (auch in der Excel-Datei). Bekommt eine noch laufende Zeit ein Ende (z. B. Pause
-vergessen), steht die Station danach auf «Pausiert» und kann mit «Weiter» fortgesetzt werden.
-Verworfene Zeiten lassen sich nicht korrigieren.
+**Zeiten korrigieren** (Admin und Buchhaltung): beim Auftrag unter «Zeiten» auf den Stift klicken, die **gebrauchte Zeit** in Stunden und
+Minuten eingeben und einen Grund angeben. Es zählt dann diese Zeit; Start und Ende bleiben sichtbar, wie sie gestoppt wurden, auch in den
+Excel-Dateien. Alte und neue Zeit und der Grund kommen ins Protokoll, der Eintrag ist als «korrigiert» markiert. Stimmt eine Zeit über
+12 Stunden doch, dieselbe Zeit mit Grund speichern, dann verschwindet sie aus «Bitte prüfen». Wird eine noch laufende Zeit korrigiert,
+endet sie, und die Station steht auf «Pausiert» und kann mit «Weiter» fortgesetzt werden. Verworfene Zeiten lassen sich nicht korrigieren.
 
 ## Auftragsnummer, Scannen, Lagerung
 - Die Auftragsnummer wird fortlaufend vergeben (höchste bisherige Zahl + 1) und kann nicht geändert werden.

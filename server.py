@@ -58,7 +58,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-23.5"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-23.6"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
@@ -144,6 +144,8 @@ def migrate(con):
                 con.execute("INSERT OR IGNORE INTO customers(name) VALUES(?)", (name,))
     if "edited" not in [r["name"] for r in con.execute("PRAGMA table_info(times)")]:
         con.execute("ALTER TABLE times ADD COLUMN edited INTEGER NOT NULL DEFAULT 0")
+    if "dauer" not in [r["name"] for r in con.execute("PRAGMA table_info(times)")]:  # corrected working time in seconds
+        con.execute("ALTER TABLE times ADD COLUMN dauer REAL")
     if "auto" not in [r["name"] for r in con.execute("PRAGMA table_info(times)")]:
         # What ended the time automatically: "pause", "feierabend" or nothing.
         con.execute("ALTER TABLE times ADD COLUMN auto TEXT NOT NULL DEFAULT ''")
@@ -328,8 +330,22 @@ def stamp(t):
     return datetime.datetime.fromtimestamp(t).strftime("%d.%m.%Y %H:%M") if t else ""
 
 
+def worked(row):
+    """Seconds that count for an entry: the corrected working time, otherwise what was recorded."""
+    return row["dauer"] if row["dauer"] is not None else (row["stop"] or time.time()) - row["start"]
+
+
+def whole_minutes(seconds):
+    return int(seconds / 60 + 0.5)
+
+
+def unusual(row):
+    """Longer than 12 hours and nobody has looked at it yet: probably forgotten to stop."""
+    return not row["void"] and not row["edited"] and worked(row) > 43200
+
+
 def correct_time(con, login, entry_id, body):
-    """Admin or accounting changes start and end of a recorded time. Old and new values go into the log."""
+    """Admin or accounting enters the time really needed, in minutes. Start and end stay as recorded; old and new go into the log."""
     row = con.execute("SELECT * FROM times WHERE id=?", (entry_id,)).fetchone()
     if not row:
         raise Fail(404, "Zeiteintrag nicht gefunden.")
@@ -338,37 +354,26 @@ def correct_time(con, login, entry_id, body):
     reason = str(body.get("grund", "")).strip()
     if not 3 <= len(reason) <= 300:
         raise Fail(400, "Bitte einen Grund für die Korrektur angeben.")
-
-    def moment(key, old, required):
-        value = body.get(key)
-        if value in (None, ""):
-            if required:
-                raise Fail(400, "Bitte " + ("den Start" if key == "start" else "das Ende") + " angeben.")
-            return None
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 1577836800 <= value <= time.time() + 60:
-            raise Fail(400, "Bitte Start und Ende als Datum mit Uhrzeit angeben, nicht in der Zukunft.")
-        # The form works in whole minutes: an unchanged minute keeps the exact recorded value.
-        return old if old is not None and int(value) // 60 == int(old) // 60 else float(int(value) // 60 * 60)
-
-    start = moment("start", row["start"], True)
-    # A closed entry stays closed; a running one may be ended (e.g. a forgotten pause).
-    stop = moment("stop", row["stop"], row["stop"] is not None)
-    if stop is not None and stop <= start:
-        raise Fail(400, "Das Ende muss nach dem Start liegen.")
-    if (start, stop) == (row["start"], row["stop"]):
+    minutes = body.get("minuten")
+    if isinstance(minutes, bool) or not isinstance(minutes, int) or not 0 <= minutes <= 99 * 60:
+        raise Fail(400, "Bitte die gebrauchte Zeit in Stunden und Minuten angeben (höchstens 99 Stunden).")
+    before = worked(row)
+    # The same time again is only useful to confirm an unusually long one.
+    if row["stop"] is not None and minutes == whole_minutes(before) and not unusual(row):
         raise Fail(400, "Es wurde nichts geändert.")
-    con.execute("UPDATE times SET start=?, stop=?, edited=1 WHERE id=?", (start, stop, entry_id))
+    con.execute("UPDATE times SET dauer=?, stop=COALESCE(stop,?), edited=1 WHERE id=?", (minutes * 60, time.time(), entry_id))
     order = con.execute("SELECT data FROM orders WHERE id=?", (row["order_id"],)).fetchone()
     data = json.loads(order["data"]) if order else {}
     nr = data.get("nr", "")
     step = data.get("st", {}).get(row["station"], {})
-    # Ending a running time is like a pause pressed afterwards: the station shows "Pausiert" and can be continued.
-    if row["stop"] is None and stop is not None and step.get("start") and not step.get("ende") and not step.get("pause"):
+    # Correcting a running time ends it, like a pause pressed afterwards: the station shows "Pausiert" and can be continued.
+    if row["stop"] is None and step.get("start") and not step.get("ende") and not step.get("pause"):
         data["st"][row["station"]] = step | {"pause": True}
         save_order(con, row["order_id"], data)
+    clock = lambda m: f"{m // 60}:{m % 60:02d} h"
     log(con, login, "Zeit korrigiert", nr, {"station": STATION_NAMES.get(row["station"], row["station"]), "mitarbeiter": row["name"], "grund": reason,
-                                            "vorher": [stamp(row["start"]), stamp(row["stop"]) or "läuft"],
-                                            "nachher": [stamp(start), stamp(stop) or "läuft"]})
+                                            "erfasst": [stamp(row["start"]), stamp(row["stop"]) or "läuft"],
+                                            "vorher": clock(whole_minutes(before)), "nachher": clock(minutes)})
 
 
 def time_hint(row):
@@ -377,7 +382,7 @@ def time_hint(row):
         return "verworfen, zählt nicht"
     if not row["stop"]:
         return "läuft noch"
-    return ", ".join(x for x in ("über 12 h, bitte prüfen" if row["stop"] - row["start"] > 43200 else "", "korrigiert" if row["edited"] else "",
+    return ", ".join(x for x in ("über 12 h, bitte prüfen" if unusual(row) else "", "korrigiert" if row["edited"] else "",
                                  {"pause": "automatische Pause", "feierabend": "automatischer Feierabend"}.get(row["auto"], "")) if x)
 
 
@@ -418,7 +423,9 @@ def time_rows(con, query, status=None):
         out.append({"finished": done, "termin": o.get("termin", ""), "lagerort": ", ".join(dict.fromkeys(x["ort"] for x in o.get("lager") or [])),
                     "material": o.get("material") or {}, "verzinkerei": o.get("verzinkerei_offerte", ""), "ausgeliefert": (o.get("ausgeliefert") or {}).get("zeit"), "entry": r["id"], "edited": bool(r["edited"]), "auto": r["auto"], "id": "" if r["order_id"] in deleted else r["order_id"], "nr": o.get("nr", ""), "offerte": o.get("offerte", ""), "kunde": o.get("kunde", ""),
                     "station": STATION_NAMES.get(r["station"], r["station"]), "name": r["name"], "start": r["start"],
-                    "stop": r["stop"], "seconds": (r["stop"] or time.time()) - r["start"], "void": bool(r["void"])})
+                    "stop": r["stop"], "dauer": r["dauer"], "seconds": worked(r), "void": bool(r["void"]), "pruefen": unusual(r),
+                    "beschrieb": o.get("beschrieb", ""), "menge": o.get("menge", ""),
+                    "art": o.get(STATION_OPTIONS[r["station"]][0], "") if r["station"] in STATION_OPTIONS else ""})
     return out
 
 
@@ -827,7 +834,6 @@ def xlsx(sheets):
 
 
 def order_workbook(con, oid, data):
-    minutes = lambda seconds: int(seconds / 60 + 0.5)
     entries = list(con.execute("SELECT * FROM times WHERE order_id=? ORDER BY start", (oid,)))
     date = "".join(reversed(re.split("(-)", data.get("termin", "")))).replace("-", ".")
     rows = [[(f"Zeiterfassung Auftrag {data['nr']}", 1)], []]
@@ -850,7 +856,7 @@ def order_workbook(con, oid, data):
     total = 0
     for k in stations:
         mine = [e for e in entries if e["station"] == k and not e["void"]]
-        value = minutes(sum((e["stop"] or time.time()) - e["start"] for e in mine))
+        value = whole_minutes(sum(worked(e) for e in mine))
         total += value
         step = data["st"].get(k, {})
         status = "Fertig" if step.get("ende") else f"Beim {OUTSIDE[k][2]}" if is_away(data, k) else "Pausiert" if step.get("pause") else "Läuft" if step.get("start") else "Offen"
@@ -868,7 +874,7 @@ def order_workbook(con, oid, data):
     detail = [[(h, 2) for h in ("Station", "Mitarbeiter", "Start", "Ende", "Minuten", "Hinweis")]]
     for e in entries:
         detail.append([(STATION_NAMES.get(e["station"], e["station"]), 3), (e["name"], 3), (stamp(e["start"]), 3), (stamp(e["stop"]), 3),
-                       (minutes((e["stop"] or time.time()) - e["start"]), 3),
+                       (whole_minutes(worked(e)), 3),
                        (time_hint(e), 3)])
     return xlsx([("Übersicht", [20, 30, 11, 13, 12], rows), ("Einträge", [18, 24, 18, 18, 10, 34], detail)])
 
