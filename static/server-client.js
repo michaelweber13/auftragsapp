@@ -1,5 +1,5 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-23.1";   // same value as in server.py
+const VERSION = "2026-12-23.2";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -211,19 +211,19 @@ const VERSION = "2026-12-23.1";   // same value as in server.py
   window.askGalv = o => ask(`Auftrag ${o.nr}: Verzinken`, "Angebotsnummer der Verzinkerei", o.verzinkerei_offerte, false, 100,
     async offerte => { await write("POST",`/api/orders/${o.id}/verzinkerei`,{offerte}); say("Angebotsnummer gespeichert"); });
 
-  // Sent to the galvanizer: when, and when it should be back.
-  window.askShipping = o => {
-    const old = isAway(o) ? o.verzinker : null;
+  // Sent to the galvanizer or powder coater: when, and when it should be back.
+  window.askShipping = (o, station) => {
+    const {trip, who} = OUTSIDE[station], old = isAway(o,station) ? o[trip] : null;
     const versand = el("input",{type:"date",required:true,value:old?.versand || today(),max:today()}), erwartet = el("input",{type:"date",value:old?.erwartet || ""});
     const error = el("div",{className:"late",role:"alert"});
     const f = el("form",{}, el("div",{className:"grid"}, el("label",{},"Versanddatum",versand), el("label",{},"Zurück erwartet (freiwillig)",erwartet)), error,
-      el("div",{className:"row"}, el("button",{className:"primary",textContent:old ? "Speichern" : "Zum Verzinker geschickt"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => d.close()})));
+      el("div",{className:"row"}, el("button",{className:"primary",textContent:old ? "Speichern" : `Zum ${who} geschickt`}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => d.close()})));
     f.onsubmit = async e => {
       e.preventDefault();
-      try { await write("POST",`/api/orders/${o.id}/versand`,{versand:versand.value,erwartet:erwartet.value}); d.close(); say(old ? "Datum gespeichert" : `Auftrag ${o.nr} ist beim Verzinker`); }
+      try { await write("POST",`/api/orders/${o.id}/versand`,{station,versand:versand.value,erwartet:erwartet.value}); d.close(); say(old ? "Datum gespeichert" : `Auftrag ${o.nr} ist beim ${who}`); }
       catch (x) { error.textContent = x.message; }
     };
-    const d = dialog(`Auftrag ${o.nr}: Zum Verzinker`, true, el("p",{textContent:o.kunde}), f);
+    const d = dialog(`Auftrag ${o.nr}: Zum ${who}`, true, el("p",{textContent:o.kunde}), f);
   };
 
   // ---- label printing: a page of exactly the label's size, handed to the printer by the browser ----
@@ -384,7 +384,7 @@ const VERSION = "2026-12-23.1";   // same value as in server.py
                 el("span",{className:o.termin && o.termin < today() ? "late" : "muted",textContent:o.termin ? "Liefertermin " + fmtDate(o.termin) : "ohne Liefertermin"})),
               o.adresse && el("div",{className:"address",textContent:o.adresse}),
               o.telefon && el("div",{textContent:"Kontakt: " + o.telefon}),
-              el("div",{className:ready ? "" : "late",textContent: ready ? "Bereit: " + o.lager.map(storageText).join(" | ") : isDone(o) ? "Lagerort fehlt noch" : isAway(o) ? awayText(o) : "Noch in Arbeit, als Nächstes: " + NAME[nextStep(o)]}),
+              el("div",{className:ready ? "" : "late",textContent: ready ? "Bereit: " + o.lager.map(storageText).join(" | ") : isDone(o) ? "Lagerort fehlt noch" : awayAt(o).length ? awayAt(o).map(k => awayText(o,k)).join(" | ") : "Noch in Arbeit, als Nächstes: " + NAME[nextStep(o)]}),
               readOnly ? o.transport?.bemerkung && el("div",{textContent:"Bemerkung: " + o.transport.bemerkung}) : el("div",{className:"row noprint"}, el("label",{},"Transport am",date), el("label",{className:"grow"},"Bemerkung",note),
                 el("button",{type:"button",textContent:"Planen",onclick:async () => {
                   try { await write("POST",`/api/orders/${o.id}/transport`,{datum:date.value,bemerkung:note.value}); say("Transport geplant"); draw(); } catch {} }}),
@@ -791,7 +791,7 @@ const VERSION = "2026-12-23.1";   // same value as in server.py
     document.getElementById("wer").value = me.name;
     const nav = (text, onclick) => el("button",{type:"button",textContent:text,onclick});
     document.getElementById("menu").append(
-      ...[(me.role === "admin" || me.role === "buchhaltung") && nav("Zeiten", showTimes), nav("Transport", showTransport), nav("Beim Verzinker", () => window.showGalvanizer()), nav("Archiv", () => window.showArchive()),
+      ...[(me.role === "admin" || me.role === "buchhaltung") && nav("Zeiten", showTimes), nav("Transport", showTransport), nav("Ausser Haus", () => window.showOutside()), nav("Archiv", () => window.showArchive()),
         (office || me.role === "buchhaltung") && nav("Offerten", () => showOffers()), office && nav("Kunden", showCustomers),
         me.role === "admin" && nav("Protokoll", showLog), me.role === "admin" && nav("Benutzer", showUsers), me.role === "admin" && nav("Einstellungen", showSettings), office && nav("Gelöschte", showDeleted)].filter(Boolean),
       nav("Passwort ändern", () => changePassword(false)),

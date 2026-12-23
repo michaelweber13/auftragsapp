@@ -140,6 +140,10 @@ dialog.offers .stack>.grid,dialog.offers .stack>label,dialog.offers .stack>.stac
 .grid>.stack{align-items:stretch;gap:6px;min-width:0}
 .away{align-self:flex-start;border:1px dashed var(--accent);border-radius:3px;padding:2px 8px;font-size:14px;font-weight:600}
 .away.late{border-color:var(--late)}
+.pos>.outside{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:flex-end;flex:1 1 0;min-width:0}
+.outside>label{flex:0 1 195px}
+.outside>.inline-input{flex:1 1 200px;min-width:0}
+@media (max-width:640px){.pos:has(>.outside){flex-wrap:wrap}.pos>.outside{order:1;flex:1 0 100%;padding-left:32px}}
 .days{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
 .settings>form>b,.settings>form>span.muted{display:block}
 .break label:not(.check){flex:0 0 120px}
