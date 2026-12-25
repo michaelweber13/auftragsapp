@@ -611,6 +611,36 @@
   const table = (head, rows, className) => el("div",{className:"tablebox"}, el("table",{className:className || ""},
     el("thead",{}, el("tr",{}, ...head.map(h => el("th",{textContent:h})))), el("tbody",{}, ...rows)));
 
+  const timeSpan = r => { const d = t => new Date(t*1000), time = t => d(t).toLocaleTimeString("de-CH",{hour:"2-digit",minute:"2-digit"}), day = t => d(t).toLocaleDateString("de-CH",{weekday:"short",day:"2-digit",month:"2-digit",year:"numeric"}).replace(".,",",");
+    return r.auto === "nachgetragen" ? `Nachgetragen am ${day(r.start)}`
+      : `${day(r.start)}, ${time(r.start)} ` + (r.stop ? "bis " + (day(r.stop) === day(r.start) ? "" : day(r.stop) + ", ") + time(r.stop) : "bis jetzt"); };
+  // Hours and minutes to type in; value() gives the minutes, or null when both are empty.
+  function timeInputs(old){
+    const number = (value, max, label) => el("input",{type:"number",inputMode:"numeric",min:0,max,step:1,value,ariaLabel:label,onfocus:e => e.target.select()});
+    const h = number(old == null ? "" : Math.floor(old/60), 99, "Stunden"), m = number(old == null ? "" : old%60, 5940, "Minuten");
+    return {h, box:el("div",{className:"needed"}, el("label",{}, h, "Std."), el("label",{}, m, "Min."), old != null && el("span",{className:"muted",textContent:`bisher ${hours(old*60)}`})),
+      value:() => !h.value && !m.value ? null : Number(h.value || 0) * 60 + Number(m.value || 0)};
+  }
+  // The time really needed. Recorded start and end stay visible; reason, old and new time go into the log. r: one entry with nr, kunde and station; done runs after saving.
+  function correctTime(r, done){
+    const time = timeInputs(Math.round(r.seconds/60)), reason = el("input",{required:true,minLength:3,maxLength:300,placeholder:"z.B. Pause vergessen"});
+    const error = el("div",{className:"late",role:"alert"});
+    const f = el("form",{},
+      el("div",{className:"muted",textContent:`Auftrag ${r.nr}, ${r.kunde}. ${r.auto === "nachgetragen" ? "" : "Gestoppt: "}${timeSpan(r)}`}),
+      !r.stop && el("div",{className:"similar",textContent:"Diese Zeit läuft noch. Beim Speichern wird sie beendet, die Station steht danach auf «Pausiert»."}),
+      el("div",{}, el("b",{textContent:"Gebrauchte Zeit"}), time.box),
+      el("label",{},"Grund (kommt ins Protokoll)",reason), error,
+      el("div",{className:"row"}, el("button",{className:"primary",textContent:"Korrektur speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => d.close()})));
+    f.onsubmit = async e => {
+      e.preventDefault(); error.textContent = "";
+      if (time.value() == null) { error.textContent = "Bitte die gebrauchte Zeit eingeben."; return time.h.focus(); }
+      try { await api("PATCH",`/api/times/${r.entry}`,{minuten:time.value(),grund:reason.value}); d.close(); say("Zeit korrigiert"); await done(); }
+      catch (x) { error.textContent = x.message; }
+    };
+    const d = dialog(`${r.station}, ${r.name}`, true, f);
+    time.h.focus();
+  }
+
   function showTimes(){
     const accounting = me.role === "buchhaltung";
     let rows = [], tab = "fertig", openKey = "";
@@ -674,19 +704,17 @@
       if (!shown.length) list.append(el("p",{className:"empty",textContent:"Keine Zeiten gefunden."}));
     }
 
-    const span = r => { const d = t => new Date(t*1000), time = t => d(t).toLocaleTimeString("de-CH",{hour:"2-digit",minute:"2-digit"}), day = t => d(t).toLocaleDateString("de-CH",{weekday:"short",day:"2-digit",month:"2-digit",year:"numeric"}).replace(".,",",");
-      return `${day(r.start)}, ${time(r.start)} ` + (r.stop ? "bis " + (day(r.stop) === day(r.start) ? "" : day(r.stop) + ", ") + time(r.stop) : "bis jetzt"); };
     function entry(r, x){
-      const hints = [!r.stop && "läuft", r.pruefen && "bitte prüfen", r.edited && "korrigiert", r.stop && {pause:"automatische Pause",feierabend:"Feierabend"}[r.auto]].filter(Boolean);
-      return el("div",{className:"timeentry" + (r.void ? " muted" : "")}, el("span",{className:"name",textContent:r.name}), el("span",{className:"span",textContent:(r.void ? r.station + ", " : "") + span(r)}),
+      const hints = [!r.stop && "läuft", r.pruefen && "bitte prüfen", r.edited && r.auto !== "nachgetragen" && "korrigiert", r.stop && {pause:"automatische Pause",feierabend:"Feierabend"}[r.auto]].filter(Boolean);
+      return el("div",{className:"timeentry" + (r.void ? " muted" : "")}, el("span",{className:"name",textContent:r.name}), el("span",{className:"span",textContent:(r.void ? r.station + ", " : "") + timeSpan(r)}),
         el("span",{className:"hints"}, ...hints.map(h => el("span",{className:"pill" + (h === "bitte prüfen" ? " bad" : ""),textContent:h}))),
         el("span",{className:"hours",textContent:r.void ? "–" : clock(minutes([r]))}),
-        !r.void && el("button",{type:"button",className:"quiet",title:"Zeit korrigieren",ariaLabel:`Zeit korrigieren: ${r.station}, ${r.name}`,onclick:() => correct(r)}, icon("pen")));
+        !r.void && el("button",{type:"button",className:"quiet",title:"Zeit korrigieren",ariaLabel:`Zeit korrigieren: ${r.station}, ${r.name}`,onclick:() => correctTime(r, async () => { await load(); refresh(); })}, icon("pen")));
     }
     function drawOrder(x){
       const {o} = x, gone = x.entries.filter(r => r.void), people = [...new Set(x.entries.filter(r => !r.void).map(r => r.name))].map(name => ({name, min:minutes(x.entries.filter(r => r.name === name))})).sort((a,b) => b.min - a.min);
       const facts = [["Status", !o.id ? "Gelöscht" : o.ausgeliefert ? "Ausgeliefert " + new Date(o.ausgeliefert*1000).toLocaleDateString("de-CH",{day:"2-digit",month:"2-digit",year:"numeric"}) : o.finished ? "Fertig im Lager" : "Läuft"], ["Lagerort", o.lagerort], ["Liefertermin", fmtDate(o.termin)], ["Offerte", o.offerte], ["Angebot Verzinkerei", o.verzinkerei],
-        ...Object.entries(o.material || {}).map(([k,m]) => ["Material " + (NAME[k] || k), materialText(m)])].filter(([,v]) => v);
+        ...Object.entries(o.material || {}).map(([k,m]) => ["Material " + (NAME[k] || "nachgetragen"), materialText(m)])].filter(([,v]) => v);
       const pair = (a, b) => el("div",{className:"pair"}, el("span",{textContent:a}), el("span",{textContent:b}));
       return [
         el("div",{className:"row"}, el("button",{type:"button",className:"back",onclick:() => { openKey = ""; draw(); }}, icon("left"), "Zeiten"), el("span",{className:"grow"}),
@@ -708,28 +736,6 @@
       openKey = "";
       if (list.parentNode !== box) box.replaceChildren(...head);
       drawList();
-    }
-
-    // The time really needed, in hours and minutes. Recorded start and end stay visible; reason, old and new time go into the log.
-    function correct(r){
-      const old = minutes([r]);
-      const number = (value, max, label) => el("input",{type:"number",inputMode:"numeric",min:0,max,step:1,value,ariaLabel:label,onfocus:e => e.target.select()});
-      const h = number(Math.floor(old/60), 99, "Stunden"), m = number(old%60, 5940, "Minuten"), reason = el("input",{required:true,minLength:3,maxLength:300,placeholder:"z.B. Pause vergessen"});
-      const error = el("div",{className:"late",role:"alert"});
-      const f = el("form",{},
-        el("div",{className:"muted",textContent:`Auftrag ${r.nr}, ${r.kunde}. Gestoppt: ${span(r)}`}),
-        !r.stop && el("div",{className:"similar",textContent:"Diese Zeit läuft noch. Beim Speichern wird sie beendet, die Station steht danach auf «Pausiert»."}),
-        el("div",{}, el("b",{textContent:"Gebrauchte Zeit"}), el("div",{className:"needed"}, el("label",{}, h, "Std."), el("label",{}, m, "Min."), el("span",{className:"muted",textContent:`bisher ${clock(old)} h`}))),
-        el("label",{},"Grund (kommt ins Protokoll)",reason), error,
-        el("div",{className:"row"}, el("button",{className:"primary",textContent:"Korrektur speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => d.close()})));
-      f.onsubmit = async e => {
-        e.preventDefault(); error.textContent = "";
-        if (!h.value && !m.value) { error.textContent = "Bitte die gebrauchte Zeit eingeben."; return h.focus(); }
-        try { await api("PATCH",`/api/times/${r.entry}`,{minuten:Number(h.value || 0) * 60 + Number(m.value || 0),grund:reason.value}); d.close(); say("Zeit korrigiert"); await load(); refresh(); }
-        catch (x) { error.textContent = x.message; }
-      };
-      const d = dialog(`${r.station}, ${r.name}`, true, f);
-      h.focus();
     }
 
     function setLink(){ link.href = `/api/times.csv?from=${from.value}&to=${to.value}&status=${accounting ? "fertig" : tab}`; }
@@ -1019,13 +1025,14 @@
   // ---- recalculation: hours used and costs against the offer, for finished orders ----
   async function showCalc(openId){
     const books = me.role !== "buero";   // accounting and the admin enter what an hour costs, the office only sees it
-    let rows, tab = "offen", openOrder = openId || "";
+    let rows, tab = "offen", openOrder = openId || "", draft = null;
     const box = el("div",{className:"stackwide"});
     const clock = m => `${Math.floor(m/60)}:${String(m%60).padStart(2,"0")} h`, planned = h => clock(Math.round(h * 60));
     const signed = (n, text) => (n < 0 ? "− " : n > 0 ? "+ " : "") + text(Math.abs(n));
     const francs = n => signed(n, chf), typed = v => blank(v) ? null : num(v), good = n => n < 0 ? "late" : "ready";
     const isClosed = x => !!x.werte.abgeschlossen;
 
+    const choice = p => p.station + ": " + p.text;   // not by position, which changes when a piece is removed
     // w: the values typed by hand. Whatever is not known stays null, so that no result is shown that looks better than it is.
     function calc(x, w){
       const shared = x.vorlage?.auftraege.length > 0, offer = shared ? null : x.vorlage;
@@ -1033,7 +1040,7 @@
       const min = x.stationen.reduce((n,s) => n + s.minuten, 0), work = x.arbeit;
       const unpaid = [...new Set(x.stationen.flatMap(s => (s.personen || []).filter(p => p.kosten == null).map(p => p.name)))];
       // The price list gives the material only when every piece has a price; a part of it would look too cheap.
-      const chosen = x.materialkosten.map(p => { const id = w.wahl?.[p.station + p.nr]; return (id && p.auswahl.find(a => a.id === id)) || p.preis; });
+      const chosen = x.materialkosten.map(p => { const id = w.wahl?.[choice(p)]; return (id && p.auswahl.find(a => a.id === id)) || p.preis; });
       const listed = chosen.length && chosen.every(Boolean) ? chosen.reduce((n,p) => n + p.kosten, 0) : null, material = typed(w.material) ?? listed;
       const cost = work == null ? null : work + (material || 0) + (typed(w.fremd) || 0), result = amount == null || cost == null ? null : amount - cost;
       const missing = [
@@ -1089,21 +1096,81 @@
           : el("p",{className:"empty",textContent: words.length ? "Kein Auftrag passt zur Suche." : tab === "zu" ? "Noch nichts abgeschlossen." : "Keine offenen Nachkalkulationen. Aufträge erscheinen hier, sobald sie fertig sind und einen Lagerort haben."})].filter(Boolean));
     }
 
+    // ---- hours and material that were forgotten or are wrong. Saved at once; what is typed on the right but not saved yet stays. ----
+    const changed = (x, w) => async () => { draft = {id:x.id, w}; await load(); draw(); refresh(); };
+    async function addTime(x, done){
+      const {personen} = await api("GET","/api/ansaetze"), own = STATIONS.filter(([k]) => !OUTSIDE[k]);
+      const station = select("Station", [["","Bitte wählen"], ...own.filter(([k]) => x.route.includes(k)), ...own.filter(([k]) => !x.route.includes(k)).map(([k,n]) => [k, n + " (nicht im Auftrag)"])], "");
+      const person = select("Person", [["","Bitte wählen"], ...personen.map(p => [p.name, p.name])], "");
+      station.required = person.required = true;
+      const time = timeInputs(null), reason = el("input",{required:true,minLength:3,maxLength:300,value:"Vergessen zu erfassen"}), error = el("div",{className:"late",role:"alert"});
+      const f = el("form",{}, el("label",{},"Station",station), el("label",{},"Person",person), el("div",{}, el("b",{textContent:"Gebrauchte Zeit"}), time.box),
+        el("label",{},"Grund (kommt ins Protokoll)",reason), error,
+        el("div",{className:"row"}, el("button",{className:"primary",textContent:"Stunden speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => d.close()})));
+      f.onsubmit = async e => {
+        e.preventDefault(); error.textContent = "";
+        if (!time.value()) { error.textContent = "Bitte die gebrauchte Zeit eingeben."; return time.h.focus(); }
+        try { await api("POST",`/api/orders/${x.id}/zeit`,{station:station.value,name:person.value,minuten:time.value(),grund:reason.value}); d.close(); say("Stunden nachgetragen"); await done(); }
+        catch (e) { error.textContent = e.message; }
+      };
+      const d = dialog(`Auftrag ${x.nr}: Stunden nachtragen`, true, f);
+    }
+    // Somebody may have worked several times at a station: first choose which time.
+    function pickTime(x, s, p, done){
+      const full = r => ({...r, nr:x.nr, kunde:x.kunde, station:s.name, name:p.name});
+      if (p.eintraege.length === 1) return correctTime(full(p.eintraege[0]), done);
+      const d = dialog(`${s.name}, ${p.name}`, true, el("div",{className:"muted",textContent:"Welche Zeit ist falsch?"}),
+        ...p.eintraege.map(r => el("div",{className:"entry row"}, el("span",{className:"grow",textContent:timeSpan(r)}), el("b",{className:"hours",textContent:hours(r.seconds)}),
+          el("button",{type:"button",className:"quiet",title:"Zeit korrigieren",ariaLabel:"Zeit korrigieren: " + timeSpan(r),onclick:() => { d.close(); correctTime(full(r), done); }}, icon("pen")))));
+    }
+    // p: the piece to correct, without it a new one. Something from the price list that is not sold by size, such as screws, is multiplied here.
+    async function editPiece(x, p, price, done){
+      const items = (await api("GET","/api/materials")).filter(m => m.preis != null), error = el("div",{className:"late",role:"alert"});
+      const text = el("input",{required:true,maxLength:200,autocomplete:"off",value:p?.text || "",placeholder:"z. B. Rohr 40x40x3 2500 mm, 2 Stück"}); text.setAttribute("list","nachtrag-material");
+      const kind = select("Materialart", [["","Wie im Text"], ...KINDS.map(k => [k,k])], p?.art || "");
+      const amount = el("input",{inputMode:"decimal",className:"num",autocomplete:"off",value:price?.hand ? chf(price.kosten) : "",placeholder:"aus Materialverzeichnis"});
+      const count = el("input",{inputMode:"decimal",className:"num",autocomplete:"off"}), unit = el("span"), many = el("label",{hidden:true}, unit, count);
+      const item = () => { const l = items.filter(m => m.bezeichnung === text.value.trim()); return l.length === 1 ? l[0] : null; };
+      let computed = false;
+      const total = () => { const m = item(); many.hidden = !m; if (!m && computed) amount.value = ""; computed = !!m; if (m) { unit.textContent = `Menge in ${m.einheit}, ${priceText(m.preis)} CHF pro ${m.einheit}`; amount.value = blank(count.value) ? "" : chf(num(count.value) * m.preis); } };
+      text.oninput = count.oninput = total;
+      const send = async (body, message) => {
+        error.textContent = "";
+        try { await api("POST",`/api/orders/${x.id}/stueck`,{...(p ? {station:p.station,nr:p.nr,alt:p.text} : {}), ...body}); d.close(); say(message); await done(); }
+        catch (e) { error.textContent = e.message; }
+      };
+      const f = el("form",{}, el("label",{},"Material",text), many, el("label",{},"Materialart",kind), el("label",{},"Betrag CHF, ohne MWST (freiwillig)",amount),
+        el("div",{className:"muted",textContent:"Mit Grösse und Stückzahl rechnet die App den Betrag aus dem Materialverzeichnis. Sonst den Betrag selber eintragen."}),
+        el("datalist",{id:"nachtrag-material"}, ...[...new Set(items.map(m => m.bezeichnung))].map(value => el("option",{value}))), error,
+        el("div",{className:"row"}, el("button",{className:"primary",textContent:"Material speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => d.close()}),
+          p && el("button",{type:"button",className:"quiet late",textContent:"Entfernen",onclick:() => send({text:""}, "Material entfernt")})));
+      f.onsubmit = e => {
+        e.preventDefault();
+        const m = item();
+        if (m && blank(count.value) && blank(amount.value)) { error.textContent = "Bitte die Menge eingeben."; return count.focus(); }
+        send({text:text.value.trim() + (m && !blank(count.value) ? `, ${count.value.trim()} ${m.einheit}` : ""), art:kind.value, betrag:amount.value}, p ? "Material korrigiert" : "Material nachgetragen");
+      };
+      const d = dialog(`Auftrag ${x.nr}: Material ${p ? "korrigieren" : "nachtragen"}`, true, f);
+      if (!p) text.focus();
+    }
+
     function drawOrder(x){
-      const closed = x.werte.abgeschlossen, w = {...x.werte}, view = el("div",{className:"stackwide"}), hints = el("div",{className:"stackwide"}), offer = x.vorlage?.auftraege.length ? null : x.vorlage;
+      const closed = x.werte.abgeschlossen, w = {...x.werte, ...(draft?.id === x.id && draft.w)}, done = changed(x, w), view = el("div",{className:"stackwide"}), hints = el("div",{className:"stackwide"}), offer = x.vorlage?.auftraege.length ? null : x.vorlage;
       const pair = (a, b, className) => el("div",{className:"pair " + (className || "")}, el("span",{textContent:a}), el("span",{textContent:b}));
       let materialInput = null;
       // One piece of material: what the app read, its weight, and the price it found or the ones to choose from.
       const pieceRow = (p, price) => {
         const pick = !closed && p.auswahl.length > 1 && select("Preis für " + p.text, [["","Preis wählen"], ...p.auswahl.map(a => [String(a.id), `${a.lieferant || a.bezeichnung}: ${chf(a.kosten)} CHF`])], price ? String(price.id) : "",
-          e => { w.wahl = {...w.wahl, [p.station + p.nr]:Number(e.target.value) || null}; dirty = true; update(); });
+          e => { w.wahl = {...w.wahl, [choice(p)]:Number(e.target.value) || null}; dirty = true; update(); });
         const newer = !closed && price && p.auswahl.find(a => a.id === price.id && a.kosten !== price.kosten);
         return el("div",{className:"entry piece"}, el("div",{}, el("b",{textContent:p.text}),
-            el("div",{className:p.fehler ? "late" : "muted",textContent:p.fehler ? p.fehler + ". Betrag bitte von Hand eintragen." : p.beschrieb}),
-            price ? el("div",{className:"muted",textContent:`${price.bezeichnung}${price.lieferant ? ", " + price.lieferant : ""}: ${priceText(price.preis)} pro ${price.einheit}, Preis vom ${fmtDate(price.stand)}`})
+            el("div",{className:p.fehler ? "late" : "muted",textContent:p.fehler ? p.fehler + ". Mit dem Stift den Text korrigieren oder den Betrag eintragen." : p.beschrieb}),
+            price?.hand ? el("div",{className:"muted",textContent:"Betrag von Hand eingetragen"})
+              : price ? el("div",{className:"muted",textContent:`${price.bezeichnung}${price.lieferant ? ", " + price.lieferant : ""}: ${priceText(price.preis)} pro ${price.einheit}, Preis vom ${fmtDate(price.stand)}`})
               : !p.fehler && el("div",{className:"late",textContent:p.auswahl.length > 1 ? "Mehrere Preise passen, bitte wählen." : "Kein passender Preis im Materialverzeichnis."}), pick,
-            newer && el("button",{type:"button",className:"link",textContent:`Neuen Preis aus dem Verzeichnis nehmen: ${chf(newer.kosten)}`,onclick:() => { w.wahl = {...w.wahl, [p.station + p.nr]:newer.id}; dirty = true; update(); }})),
-          el("b",{className:"hours",textContent:price ? chf(price.kosten) : "–"}));
+            newer && el("button",{type:"button",className:"link",textContent:`Neuen Preis aus dem Verzeichnis nehmen: ${chf(newer.kosten)}`,onclick:() => { w.wahl = {...w.wahl, [choice(p)]:newer.id}; dirty = true; update(); }})),
+          el("span",{className:"end"}, el("b",{className:"hours",textContent:price ? chf(price.kosten) : "–"}),
+            !closed && el("button",{type:"button",className:"quiet",title:"Material korrigieren",ariaLabel:"Material korrigieren: " + p.text,onclick:() => editPiece(x, p, price, done).catch(e => say(e.message))}, icon("pen"))));
       };
       const update = () => {
         const c = calc(x, w);
@@ -1113,15 +1180,17 @@
             c.over != null && pair(c.over > 0 ? "Mehr gebraucht" : c.over < 0 ? "Weniger gebraucht" : "Unterschied", clock(Math.abs(c.over)), "sum " + (c.over ? good(-c.over) : "")) || ""),
           el("div",{className:"card"}, el("h2",{textContent:"Franken, ohne MWST"}),
             pair("Offerte", c.amount == null ? "fehlt" : chf(c.amount)), pair("Arbeit", c.work == null ? "offen" : "− " + chf(c.work)),
-            pair("Material", c.material == null ? "nicht eingetragen" : "− " + chf(c.material)), pair("Fremdarbeiten", typed(w.fremd) == null ? "nicht eingetragen" : "− " + chf(typed(w.fremd))),
+            pair("Material", c.material == null ? "nicht eingetragen" : "− " + chf(c.material)), pair("Fremdarbeiten und anderes", typed(w.fremd) == null ? "nicht eingetragen" : "− " + chf(typed(w.fremd))),
             pair(c.result != null && c.early ? "Ergebnis, vorläufig" : "Ergebnis", c.result == null ? "offen" : francs(c.result) + (c.percent == null ? "" : ` (${percentText(c)})`), "sum " + (c.result == null ? "" : good(c.result)))),
           el("div",{className:"card"}, el("h2",{textContent:"Wer hat woran gearbeitet"}),
             x.stationen.length ? table(["Station und Person","Stunden","Person CHF/h","Maschine CHF/h","Kosten CHF"], x.stationen.flatMap(s => [
                 el("tr",{className:"station"}, cell(s.name + (s.art ? ` (${s.art})` : "")), cell(clock(s.minuten),"num" + (s.pruefen ? " late" : "")), cell(""), cell(""), cell(s.kosten == null ? "–" : chf(s.kosten),"num")),
-                ...s.personen.map(p => el("tr",{}, cell(p.name,"who"), cell(clock(p.minuten),"num"), cell(p.ansatz == null ? "fehlt" : chf(p.ansatz),"num" + (p.ansatz == null ? " late" : "")), cell(s.maschine ? chf(s.maschine) : "–","num"), cell(p.kosten == null ? "–" : chf(p.kosten),"num")))]), "work")
-              : el("p",{className:"muted",textContent:"Keine Stunden erfasst."})),
-          x.materialkosten.length ? el("div",{className:"card"}, el("h2",{textContent:"Material"}), ...x.materialkosten.map((p,i) => pieceRow(p, c.chosen[i])),
-            typed(w.material) != null && el("div",{className:"muted",textContent:`Gerechnet wird mit dem von Hand eingetragenen Betrag von ${chf(typed(w.material))}.`})) : "");
+                ...s.personen.map(p => el("tr",{}, closed ? cell(p.name,"who") : el("td",{className:"who"}, el("button",{type:"button",className:"link",title:"Zeit korrigieren",ariaLabel:`Zeit korrigieren: ${s.name}, ${p.name}`,textContent:p.name,onclick:() => pickTime(x, s, p, done)})), cell(clock(p.minuten),"num"), cell(p.ansatz == null ? "fehlt" : chf(p.ansatz),"num" + (p.ansatz == null ? " late" : "")), cell(s.maschine ? chf(s.maschine) : "–","num"), cell(p.kosten == null ? "–" : chf(p.kosten),"num")))]), "work")
+              : el("p",{className:"muted",textContent:"Keine Stunden erfasst."}),
+            !closed && el("div",{className:"row"}, el("button",{type:"button",onclick:() => addTime(x, done).catch(e => say(e.message))}, "Stunden nachtragen"), x.stationen.length > 0 && el("span",{className:"sub",textContent:"Zum Korrigieren auf den Namen klicken."}))),
+          x.materialkosten.length || !closed ? el("div",{className:"card"}, el("h2",{textContent:"Material"}), !x.materialkosten.length && el("p",{className:"muted",textContent:"Kein Material erfasst."}), ...x.materialkosten.map((p,i) => pieceRow(p, c.chosen[i])),
+            typed(w.material) != null && el("div",{className:"muted",textContent:`Gerechnet wird mit dem von Hand eingetragenen Betrag von ${chf(typed(w.material))}.`}),
+            !closed && el("div",{className:"row"}, el("button",{type:"button",onclick:() => editPiece(x, null, null, done).catch(e => say(e.message))}, "Material nachtragen"))) : "");
         if (materialInput) materialInput.placeholder = c.listed == null ? "" : `${chf(c.listed)} berechnet`;
         const used = c.amount != null && x.ab && Math.abs(x.ab.netto - c.amount) >= 0.01 && `In der Auftragsbestätigung ${x.ab.nr} stehen ${chf(x.ab.netto)} CHF ohne MWST, gerechnet wird mit ${chf(c.amount)}.`;
         const all = [...c.missing, used].filter(Boolean);
@@ -1132,8 +1201,8 @@
       const save = async close => {
         error.textContent = "";
         try {
-          await api("PUT",`/api/orders/${x.id}/nachkalkulation`,{...w,abgeschlossen:close,materialwahl:x.materialkosten.filter(p => w.wahl?.[p.station + p.nr]).map(p => ({station:p.station,nr:p.nr,id:w.wahl[p.station + p.nr]}))});
-          dirty = false; say(close ? `Nachkalkulation ${x.nr} abgeschlossen` : closed ? `Nachkalkulation ${x.nr} wieder geöffnet` : "Nachkalkulation gespeichert");
+          await api("PUT",`/api/orders/${x.id}/nachkalkulation`,{...w,abgeschlossen:close,materialwahl:x.materialkosten.filter(p => w.wahl?.[choice(p)]).map(p => ({station:p.station,nr:p.nr,id:w.wahl[choice(p)]}))});
+          dirty = false; draft = null; say(close ? `Nachkalkulation ${x.nr} abgeschlossen` : closed ? `Nachkalkulation ${x.nr} wieder geöffnet` : "Nachkalkulation gespeichert");
           await load(); draw(); refresh();
         } catch (e) { error.textContent = e.message; }
       };
@@ -1141,16 +1210,16 @@
         field("betrag","Offertbetrag CHF, ohne MWST", offer?.netto != null ? `${chf(offer.netto)} aus Offerte ${offer.nr}` : ""),
         field("stunden","Geplante Stunden, z. B. 12.5", offer?.stunden != null ? `${offer.stunden} aus Offerte ${offer.nr}` : ""),
         field("material","Material CHF, ohne MWST"), x.material && el("div",{className:"muted",textContent:"Erfasst: " + x.material}),
-        field("fremd","Fremdarbeiten CHF, ohne MWST"), x.extern.length > 0 && el("div",{className:"muted",textContent:"Ausser Haus: " + x.extern.join(", ")}),
+        field("fremd","Fremdarbeiten und andere Kosten CHF, ohne MWST"), x.extern.length > 0 && el("div",{className:"muted",textContent:"Ausser Haus: " + x.extern.join(", ")}),
         el("label",{},"Bemerkung", el("textarea",{rows:3,maxLength:1000,disabled:!!closed,value:w.bemerkung || "",oninput:e => { w.bemerkung = e.target.value; }})),
-        closed && el("div",{className:"muted",textContent:`Abgeschlossen ${fmtTime(closed.zeit)} von ${closed.wer}, mit den Stundenansätzen von damals.`}), error,
+        closed && el("div",{className:"muted",textContent:`Abgeschlossen ${fmtTime(closed.zeit)} von ${closed.wer}, mit den Stundenansätzen von damals. Zum Ändern zuerst wieder öffnen.`}), error,
         el("div",{className:"row"}, ...(closed ? [el("button",{type:"button",textContent:"Wieder öffnen",onclick:() => save(false)})]
           : [el("button",{className:"primary",textContent:"Speichern"}), el("button",{type:"button",onclick:() => save(true)}, icon("check"), "Abschliessen")])));
       f.onsubmit = e => { e.preventDefault(); if (!closed) save(false); };
       materialInput = f.querySelectorAll("input")[2];
       update();
       return [
-        el("div",{className:"row"}, el("button",{type:"button",className:"back",onclick:() => { if (!leave()) return; openOrder = ""; draw(); }}, icon("left"), "Nachkalkulation"), el("span",{className:"grow"}),
+        el("div",{className:"row"}, el("button",{type:"button",className:"back",onclick:() => { if (!leave()) return; draft = null; openOrder = ""; draw(); }}, icon("left"), "Nachkalkulation"), el("span",{className:"grow"}),
           el("button",{type:"button",textContent:"Auftrag öffnen",onclick:() => go("order",x.id)})),
         el("div",{className:"title"}, el("div",{}, el("h1",{textContent:`${x.nr} · ${x.kunde}`}), el("div",{textContent:about(x)}))),
         hints, el("div",{className:"timecols"}, view, f)];

@@ -81,8 +81,8 @@ Die Buchhaltung kann neue Benutzer anlegen, aber keinen Admin. Bestehende Benutz
 | Material aus Excel übernehmen, Abkürzungen ändern | ja | ja | nein | ja |
 | Material löschen | ja | ja | nein | nein |
 | Zeiten ansehen | ja (alle) | nein | nein | ja (nur fertige Aufträge) |
-| Zeiten korrigieren | ja | nein | nein | ja |
-| Nachkalkulation | ja | ja | nein | ja |
+| Zeiten korrigieren | ja | ja (nur in der Nachkalkulation, bei fertigen Aufträgen) | nein | ja |
+| Nachkalkulation, Stunden und Material nachtragen | ja | ja | nein | ja |
 | Stundenansätze pro Arbeiter und Maschine | ja | nein (nur ansehen) | nein | ja |
 | Transportplan und «Ausser Haus» ansehen | ja | ja | nein | ja |
 | Transport planen, Reihenfolge ändern | ja | ja | nein | nein (nur ansehen) |
@@ -119,7 +119,7 @@ Zuoberst unter **«Bitte prüfen»** stehen Aufträge mit einer Zeit über 12 St
 Ein Klick auf den Auftrag zeigt die Einträge jeder Station, die Stunden pro Mitarbeiter, Status, Lagerort und Material.
 Die Buchhaltung sieht nur fertige Aufträge (alle Stationen fertig und Lagerort erfasst); der Admin kann umschalten.
 
-**Zeiten korrigieren** (Admin und Buchhaltung): beim Auftrag unter «Zeiten» auf den Stift klicken, die **gebrauchte Zeit** in Stunden und
+**Zeiten korrigieren** (Admin und Buchhaltung, das Büro in der Nachkalkulation): beim Auftrag unter «Zeiten» auf den Stift klicken, die **gebrauchte Zeit** in Stunden und
 Minuten eingeben und einen Grund angeben. Es zählt dann diese Zeit; Start und Ende bleiben sichtbar, wie sie gestoppt wurden, auch in den
 Excel-Dateien. Alte und neue Zeit und der Grund kommen ins Protokoll, der Eintrag ist als «korrigiert» markiert. Stimmt eine Zeit über
 12 Stunden doch, dieselbe Zeit mit Grund speichern, dann verschwindet sie aus «Bitte prüfen». Wird eine noch laufende Zeit korrigiert,
@@ -136,9 +136,18 @@ der Offerte. Alle Beträge sind ohne MWST. Aufträge erscheinen unter «Zu prüf
 2. **Beim Schreiben der Offerte** unten «Geplante Stunden» eintragen. Sie sind nur intern und werden nicht gedruckt. Leer lassen, wenn die
    Stunden als Positionen mit der Einheit «Std» oder «h» in der Offerte stehen, dann zählt die App diese zusammen.
 3. **Auftrag anklicken:** Offertbetrag, geplante und gebrauchte Stunden stehen schon da. Materialkosten rechnet die App selber aus, wenn sie
-   Masse und Preis kennt (siehe unten), sonst wie die Fremdarbeiten (z. B. Verzinken) von Hand eintragen. Ergebnis = Offerte − Arbeit − Material − Fremdarbeiten. Solange Kosten fehlen, steht «vorläufig» dabei.
+   Masse und Preis kennt (siehe unten), sonst wie die Fremdarbeiten (z. B. Verzinken) und andere Kosten von Hand eintragen. Ergebnis = Offerte − Arbeit − Material − Fremdarbeiten. Solange Kosten fehlen, steht «vorläufig» dabei.
 4. **«Abschliessen»**, wenn alles stimmt. Der Auftrag wechselt zu «Abgeschlossen» und behält die Stundenansätze von diesem Tag. Spätere
    Korrekturen an den Zeiten oder an der Offerte wirken sich weiterhin aus. «Wieder öffnen» geht jederzeit.
+
+**Etwas vergessen?** Admin, Büro und Buchhaltung können es direkt in der Nachkalkulation nachtragen, das Ergebnis rechnet sich sofort neu:
+
+- **Stunden:** «Stunden nachtragen», dann Station, Person und gebrauchte Zeit wählen. Zum Korrigieren auf den Namen klicken. Es braucht einen
+  Grund. Nachgetragene Stunden stehen auch unter «Zeiten» und in den Excel-Dateien, mit dem Hinweis «nachgetragen» und ohne Start und Ende.
+- **Material:** «Material nachtragen» und wie unten beschrieben mit Grösse und Stückzahl eingeben. Schrauben und Ähnliches aus dem
+  Materialverzeichnis wählen und die Menge eintippen, oder einfach Text und Betrag eingeben. Mit dem Stift lässt sich jedes Material
+  korrigieren oder entfernen, auch was die Werkstatt erfasst hat. Ein eingetippter Betrag gilt für die ganze Zeile.
+- Ist die Nachkalkulation abgeschlossen, zuerst «Wieder öffnen». Alles kommt ins Protokoll. Die Werkstatt sieht nachgetragenes Material nicht.
 
 **Materialkosten automatisch:** Schreibt die Werkstatt bei Scheren oder Sägen die Masse dazu, rechnet die App Gewicht und Kosten aus und
 speichert beides beim Auftrag. Jedes Material auf eine eigene Zeile, Stahl, CNS oder Alu ankreuzen:
@@ -153,7 +162,7 @@ speichert beides beim Auftrag. Jedes Material auf eine eigene Zeile, Stahl, CNS 
   dazuschreiben: `Rohr 40x40x3 12 m`. Ein Eintrag ohne Dicke, z. B. `Blech S235` pro kg, gilt für alle Bleche ohne eigenen Eintrag.
 - Fehlt die Stückzahl, rechnet die App mit 1 Stück und weist darauf hin. Verschnitt ist nicht eingerechnet.
 - Passen mehrere Einträge (z. B. zwei Lieferanten), wählt man in der Nachkalkulation einen aus. Kann die App etwas nicht lesen oder fehlt der
-  Preis, steht das rot dabei, und es zählt nur ein von Hand eingetragener Betrag. Ein eingetragener Betrag geht immer vor.
+  Preis, steht das rot dabei, und der Betrag lässt sich mit dem Stift eintragen. Steht rechts bei «Material CHF» ein Betrag, gilt nur dieser.
 - Der gefundene Preis bleibt beim Auftrag. Ändert er sich später im Verzeichnis, kann man den neuen in der Nachkalkulation übernehmen.
 - Gewichte: Stahl 7.85, CNS 7.9, Alu 2.7 kg/dm³. Die Werkstatt sieht beim Speichern das Gewicht, aber keine Preise.
 

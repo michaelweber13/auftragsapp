@@ -58,6 +58,8 @@ CONTACT_FIELDS = ["name", "funktion", "telefon", "email"]
 OUTSIDE = {"verzinken": ("verzinker", "verzinken_termin", "Verzinker"), "pulvern": ("beschichter", "pulver_termin", "Beschichter")}
 DELIVERY = ["Liefern", "Abholung"]
 MATERIAL_STATIONS = ["scheren", "saegen"]   # material is recorded when these are finished
+EXTRA = "nachtrag"       # in place of the station: material added in the recalculation
+ADDED = "nachgetragen"   # times.auto: hours added in the recalculation
 FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -394,19 +396,29 @@ def unusual(row):
     return not row["void"] and not row["edited"] and worked(row) > 43200
 
 
-def correct_time(con, login, entry_id, body):
-    """Admin or accounting enters the time really needed, in minutes. Start and end stay as recorded; old and new go into the log."""
-    row = con.execute("SELECT * FROM times WHERE id=?", (entry_id,)).fetchone()
-    if not row:
-        raise Fail(404, "Zeiteintrag nicht gefunden.")
-    if row["void"]:
-        raise Fail(400, "Verworfene Zeiten lassen sich nicht korrigieren.")
+def clean_correction(body):
+    """The time really needed in minutes and why it is entered by hand."""
     reason = str(body.get("grund", "")).strip()
     if not 3 <= len(reason) <= 300:
         raise Fail(400, "Bitte einen Grund für die Korrektur angeben.")
     minutes = body.get("minuten")
     if isinstance(minutes, bool) or not isinstance(minutes, int) or not 0 <= minutes <= 99 * 60:
         raise Fail(400, "Bitte die gebrauchte Zeit in Stunden und Minuten angeben (höchstens 99 Stunden).")
+    return minutes, reason
+
+
+def clock_text(minutes):
+    return f"{minutes // 60}:{minutes % 60:02d} h"
+
+
+def correct_time(con, login, entry_id, body):
+    """Somebody enters the time really needed. Start and end stay as recorded; old and new go into the log."""
+    row = con.execute("SELECT * FROM times WHERE id=?", (entry_id,)).fetchone()
+    if not row:
+        raise Fail(404, "Zeiteintrag nicht gefunden.")
+    if row["void"]:
+        raise Fail(400, "Verworfene Zeiten lassen sich nicht korrigieren.")
+    minutes, reason = clean_correction(body)
     before = worked(row)
     # The same time again is only useful to confirm an unusually long one.
     if row["stop"] is not None and minutes == whole_minutes(before) and not unusual(row):
@@ -420,10 +432,30 @@ def correct_time(con, login, entry_id, body):
     if row["stop"] is None and step.get("start") and not step.get("ende") and not step.get("pause"):
         data["st"][row["station"]] = step | {"pause": True}
         save_order(con, row["order_id"], data)
-    clock = lambda m: f"{m // 60}:{m % 60:02d} h"
     log(con, login, "Zeit korrigiert", nr, {"station": STATION_NAMES.get(row["station"], row["station"]), "mitarbeiter": row["name"], "grund": reason,
                                             "erfasst": [stamp(row["start"]), stamp(row["stop"]) or "läuft"],
-                                            "vorher": clock(whole_minutes(before)), "nachher": clock(minutes)})
+                                            "vorher": clock_text(whole_minutes(before)), "nachher": clock_text(minutes)})
+
+
+def add_time(con, login, oid, data, body):
+    """Hours nobody recorded, added in the recalculation. "start" and "stop" only tell when they were added, "auto" marks them."""
+    need_open_calculation(data)
+    station, name = body.get("station"), body.get("name")
+    if station not in STATIONS or station in OUTSIDE:
+        raise Fail(400, "Bitte die Station wählen.")
+    if name not in {p["name"] for p in rate_people(con)}:
+        raise Fail(400, "Bitte die Person wählen.")
+    minutes, reason = clean_correction(body)
+    if not minutes:
+        raise Fail(400, "Bitte die gebrauchte Zeit eingeben.")
+    now = time.time()
+    con.execute("INSERT INTO times(order_id,station,name,start,stop,dauer,edited,auto) VALUES(?,?,?,?,?,?,1,?)", (oid, station, name, now, now, minutes * 60, ADDED))
+    log(con, login, "Zeit nachgetragen", data["nr"], {"station": STATION_NAMES[station], "mitarbeiter": name, "zeit": clock_text(minutes), "grund": reason})
+
+
+def recorded(row):
+    """Start and end for the Excel files. Hours added later have none."""
+    return ("", "") if row["auto"] == ADDED else (stamp(row["start"]), stamp(row["stop"]))
 
 
 def time_hint(row):
@@ -432,6 +464,8 @@ def time_hint(row):
         return "verworfen, zählt nicht"
     if not row["stop"]:
         return "läuft noch"
+    if row["auto"] == ADDED:
+        return f"nachgetragen am {datetime.datetime.fromtimestamp(row['start']).strftime('%d.%m.%Y')}"
     return ", ".join(x for x in ("über 12 h, bitte prüfen" if unusual(row) else "", "korrigiert" if row["edited"] else "",
                                  {"pause": "automatische Pause", "feierabend": "automatischer Feierabend"}.get(row["auto"], "")) if x)
 
@@ -600,6 +634,7 @@ def visible_order(user, data):
     data.pop("transport", None)
     data.pop("nachkalkulation", None)
     data.pop("materialkosten", None)
+    (data.get("material") or {}).pop(EXTRA, None)
     for station, (trip, planned, _) in OUTSIDE.items():
         if allowed_stations(user) is not None and station not in allowed_stations(user):
             data.pop(planned, None)
@@ -810,7 +845,9 @@ def work_costs(data, times, rates):
             seconds += sum(worked(r) for r in times[k] if r["name"] == name)
             minutes, done = whole_minutes(seconds) - done, whole_minutes(seconds)
             rate = person(name)
-            people.append({"name": name, "minuten": minutes, "ansatz": rate, "kosten": round(minutes / 60 * (rate + machine), 2) if rate is not None else None if minutes else 0})
+            people.append({"name": name, "minuten": minutes, "ansatz": rate, "kosten": round(minutes / 60 * (rate + machine), 2) if rate is not None else None if minutes else 0,
+                           "eintraege": [{"entry": r["id"], "start": r["start"], "stop": r["stop"], "seconds": worked(r), "auto": r["auto"], "edited": bool(r["edited"]), "pruefen": unusual(r)}
+                                         for r in times[k] if r["name"] == name]})
         out.append({"key": k, "name": STATION_NAMES[k], "art": art, "minuten": done, "maschine": machine, "maschine_unklar": unclear, "personen": people,
                     "kosten": None if any(p["kosten"] is None for p in people) else round(sum(p["kosten"] for p in people), 2), "pruefen": any(unusual(r) for r in times[k])})
     return out
@@ -837,6 +874,11 @@ def price_pieces(entry, items):
     return pieces
 
 
+def read_as(kind, text, items):
+    """One piece of material whose kind was chosen by hand."""
+    return price_pieces({"arten": [kind], "text": text}, items)[0] | {"art_hand": kind}
+
+
 def material_costs(data, items):
     """Material of an order as {station: pieces}. A price found once stays with the order, later changes of the price list leave it alone.
     The office can take the new price by hand. Pieces without a price are looked up again until the recalculation is closed."""
@@ -845,18 +887,26 @@ def material_costs(data, items):
         pieces = stored.get(station)
         if not closed:
             fresh = price_pieces(entry, items)
+            def again(old, new):   # still without a price; the kind chosen by hand stays
+                return new if not old.get("art_hand") else read_as(old["art_hand"], new["text"], items)
             # Orders of an earlier version have nothing stored yet.
-            pieces = [old if old.get("preis") else new for old, new in zip(pieces, fresh)] if pieces and [p["text"] for p in pieces] == [p["text"] for p in fresh] else fresh
+            pieces = [old if old.get("preis") else again(old, new) for old, new in zip(pieces, fresh)] if pieces and [p["text"] for p in pieces] == [p["text"] for p in fresh] else fresh
         if pieces:
             out[station] = pieces
     return out
 
 
+def by_hand(piece):
+    """The amount was typed instead of taken from the price list."""
+    return bool((piece.get("preis") or {}).get("hand"))
+
+
 def shown_costs(data, items):
     """The same for the page: one list of pieces with a readable description and the entries to choose from."""
     closed = bool((data.get("nachkalkulation") or {}).get("abgeschlossen"))
-    return [{"station": station, "nr": i, "text": p["text"], "fehler": p.get("fehler", ""), "beschrieb": "" if "fehler" in p else materialkosten.describe(p),
-             "ohne_stueck": "fehler" not in p and p["stueck"] is None, "preis": p.get("preis"), "auswahl": [] if closed else materialkosten.prices(p, items)}
+    return [{"station": station, "nr": i, "text": p["text"], "art": p.get("art_hand") or p.get("art", ""),
+             "fehler": "" if by_hand(p) else p.get("fehler", ""), "beschrieb": "" if "fehler" in p else materialkosten.describe(p),
+             "ohne_stueck": "fehler" not in p and p["stueck"] is None and not by_hand(p), "preis": p.get("preis"), "auswahl": [] if closed else materialkosten.prices(p, items)}
             for station, pieces in material_costs(data, items).items() for i, p in enumerate(pieces)]
 
 
@@ -872,6 +922,56 @@ def choose_prices(data, choices, items):
         except (KeyError, IndexError, TypeError, ValueError, StopIteration):
             raise Fail(400, "Das Material oder der Preis hat sich inzwischen geändert. Bitte die Seite neu öffnen.")
     return costs
+
+
+def need_open_calculation(data):
+    if not finished(data):
+        raise Fail(400, "Die Nachkalkulation gibt es erst, wenn der Auftrag fertig ist und einen Lagerort hat.")
+    if (data.get("nachkalkulation") or {}).get("abgeschlossen"):
+        raise Fail(400, "Diese Nachkalkulation ist abgeschlossen. Bitte zuerst wieder öffnen.")
+
+
+def change_piece(con, login, oid, data, body):
+    """Adds, corrects or removes one piece of material in the recalculation. "nr" missing: a new one; "text" empty: remove it.
+    "betrag" is the amount for the whole line, empty means from the price list. "alt" is the text the page showed."""
+    need_open_calculation(data)
+    items, nr, text, kind = CostList(con), body.get("nr"), body.get("text"), body.get("art") or ""
+    costs, station = material_costs(data, items), EXTRA if nr is None else body.get("station")
+    material = data.setdefault("material", {})
+    if nr is None:
+        pieces, old = costs.setdefault(EXTRA, []), None
+    else:
+        pieces = costs.get(station) if isinstance(station, str) else None
+        if not pieces or isinstance(nr, bool) or not isinstance(nr, int) or not 0 <= nr < len(pieces) or pieces[nr]["text"] != body.get("alt"):
+            raise Fail(400, "Das Material hat sich inzwischen geändert. Bitte die Seite neu öffnen.")
+        old = pieces[nr]
+    if not isinstance(text, str) or len(text.strip()) > 200 or len(pieces) >= 100 and nr is None:
+        raise Fail(400, "Material: höchstens 200 Zeichen.")
+    if kind and kind not in MATERIAL_TYPES:
+        raise Fail(400, "Unbekannte Materialart.")
+    amount, text, new = optional(body.get("betrag"), 0, 1e7, "Betrag: Bitte eine Zahl eingeben."), text.strip(), None
+    entry = material.get(station)
+    kinds = entry.get("arten") or [] if isinstance(entry, dict) else []
+    if text:
+        read = [read_as(kind, text, items)] if kind and len(price_pieces({"text": text}, items)) == 1 else price_pieces({"arten": kinds, "text": text}, items)
+        if len(read) != 1:
+            raise Fail(400, "Bitte jedes Material einzeln eintragen, ohne «;» und «+».")
+        new = read[0]
+        if amount is not None:
+            new["preis"] = {"id": None, "hand": True, "kosten": round(amount, 2)}
+        elif old and old["text"] == new["text"] and old.get("art") == new.get("art") and old.get("preis") and not by_hand(old):
+            new["preis"] = old["preis"]   # found earlier, stays with the order
+    elif nr is None:
+        raise Fail(400, "Bitte das Material eingeben.")
+    pieces[len(pieces) if nr is None else nr:len(pieces) if nr is None else nr + 1] = [new] if new else []
+    if pieces:
+        material[station] = {"arten": kinds, "text": "\n".join(p["text"] for p in pieces)}
+    else:
+        material.pop(station, None)
+        costs.pop(station)
+    data["materialkosten"] = costs
+    save_order(con, oid, data)
+    log(con, login, "Material " + ("nachgetragen" if nr is None else "korrigiert" if new else "entfernt"), data["nr"], {"vorher": old, "nachher": new})
 
 
 def save_calculation(con, user, oid, data, body):
@@ -932,7 +1032,7 @@ def calculations(con):
             offer = {"nr": nr, "netto": offer_total(x)[0] or None, "stunden": planned,
                      "auftraege": sorted(orders[k]["nr"] for k, n in offer_of.items() if n == nr and k != oid)}
         out.append({"id": oid, **{k: o.get(k, "") for k in ("nr", "kunde", "beschrieb", "menge", "termin", "offerte")},
-                    "vorlage": offer, "ab": confirmed.get(o["nr"]), "werte": values, "arbeit": total,
+                    "route": o["route"], "vorlage": offer, "ab": confirmed.get(o["nr"]), "werte": values, "arbeit": total,
                     "stationen": work,
                     "ohne_zeit": [STATION_NAMES[k] for k in o["route"] if k not in OUTSIDE and k not in own],
                     "extern": [STATION_NAMES[k] for k in o["route"] if k in OUTSIDE],
@@ -1265,7 +1365,7 @@ def order_workbook(con, oid, data):
                          ("Liefertermin", date), ("Auslieferung", data.get("lieferart"))] + [(STATION_NAMES[k], data.get(key, "")) for k, (key, _) in STATION_OPTIONS.items() if k in data["route"]]:
         rows.append([(label, 5), (value or "", 3)])
     for k, value in (data.get("material") or {}).items():
-        rows.append([(f"Material {STATION_NAMES.get(k, k)}", 5), (material_text(value), 3)])
+        rows.append([("Material nachgetragen" if k == EXTRA else f"Material {STATION_NAMES.get(k, k)}", 5), (material_text(value), 3)])
     for key, label in STATION_TEXTS.values():
         if data.get(key):
             rows.append([(label, 5), (data[key], 3)])
@@ -1296,7 +1396,7 @@ def order_workbook(con, oid, data):
         rows += [[], [("Notizen", 5)]] + [[(f"{stamp(n['zeit'])} {n['wer']}: {n['text']}", 0)] for n in data["notizen"]]
     detail = [[(h, 2) for h in ("Station", "Mitarbeiter", "Start", "Ende", "Minuten", "Hinweis")]]
     for e in entries:
-        detail.append([(STATION_NAMES.get(e["station"], e["station"]), 3), (e["name"], 3), (stamp(e["start"]), 3), (stamp(e["stop"]), 3),
+        detail.append([(STATION_NAMES.get(e["station"], e["station"]), 3), (e["name"], 3), *((x, 3) for x in recorded(e)),
                        (whole_minutes(worked(e)), 3),
                        (time_hint(e), 3)])
     return xlsx([("Übersicht", [20, 30, 11, 13, 12], rows), ("Einträge", [18, 24, 18, 18, 10, 34], detail)])
@@ -1565,7 +1665,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = con.execute("SELECT id,data FROM orders WHERE deleted=0 ORDER BY id")
             return 200, [{"id": r["id"], **visible_order(user, json.loads(r["data"]))} for r in rows]
 
-        m = re.fullmatch(r"/api/orders/(a-[a-z0-9]{8})(/book|/restore|/storage|/material|/verzinkerei|/versand|/notiz|/delivered|/transport|/nachkalkulation|/times\.xlsx)?", path)
+        m = re.fullmatch(r"/api/orders/(a-[a-z0-9]{8})(/book|/restore|/storage|/material|/verzinkerei|/versand|/notiz|/delivered|/transport|/nachkalkulation|/zeit|/stueck|/times\.xlsx)?", path)
         if m:
             oid, sub = m.groups()
             if sub == "/book" and method == "POST":
@@ -1634,7 +1734,9 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     material.pop(station, None)
                 costs = data.setdefault("materialkosten", {})
-                pieces = costs[station] = price_pieces(entry, CostList(con))
+                # What the office set by hand stays as long as the text of the piece does.
+                kept = {p["text"]: p for p in costs.get(station) or [] if by_hand(p) or p.get("art_hand")}
+                pieces = costs[station] = [kept.get(p["text"], p) for p in price_pieces(entry, CostList(con))]
                 if not pieces:
                     costs.pop(station)
                 save_order(con, oid, data)
@@ -1714,6 +1816,11 @@ class Handler(BaseHTTPRequestHandler):
                 if user["role"] == "werkstatt":
                     raise Fail(403, "Die Nachkalkulation sehen nur Büro, Buchhaltung und Admin.")
                 save_calculation(con, user, oid, get_order(con, oid), body)
+                return 200, {"ok": True}
+            if sub in ("/zeit", "/stueck") and method == "POST":
+                if user["role"] == "werkstatt":
+                    raise Fail(403, "Die Nachkalkulation sehen nur Büro, Buchhaltung und Admin.")
+                (add_time if sub == "/zeit" else change_piece)(con, login, oid, get_order(con, oid), body)
                 return 200, {"ok": True}
             if sub == "/times.xlsx" and method == "GET":
                 if user["role"] not in ("admin", "buchhaltung"):
@@ -1846,15 +1953,19 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/times":
                 return 200, rows
             return csv_file("Zeiten.csv", ["Auftragsnummer", "Offertennummer", "Kunde", "Station", "Mitarbeiter", "Start", "Ende", "Stunden", "Hinweis"],
-                            [[r["nr"], r["offerte"], r["kunde"], r["station"], r["name"], stamp(r["start"]), stamp(r["stop"]),
+                            [[r["nr"], r["offerte"], r["kunde"], r["station"], r["name"], *recorded(r),
                               "" if r["void"] or not r["stop"] else f"{r['seconds'] / 3600:.2f}",
                               time_hint(r)]
                              for r in rows])
 
         m = re.fullmatch(r"/api/times/(\d+)", path)
         if m and method == "PATCH":
-            if user["role"] not in ("admin", "buchhaltung"):
-                raise Fail(403, "Zeiten korrigieren nur Admin und Buchhaltung.")
+            if user["role"] == "werkstatt":
+                raise Fail(403, "Zeiten korrigieren nur Admin, Büro und Buchhaltung.")
+            if user["role"] == "buero":   # sees the times in the recalculation only
+                row = con.execute("SELECT o.data FROM times t JOIN orders o ON o.id=t.order_id WHERE t.id=? AND o.deleted=0", (int(m.group(1)),)).fetchone()
+                if not row or not finished(json.loads(row["data"])):
+                    raise Fail(403, "Das Büro korrigiert Zeiten nur bei fertigen Aufträgen, in der Nachkalkulation.")
             correct_time(con, login, int(m.group(1)), body)
             return 200, {"ok": True}
 
