@@ -79,8 +79,8 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 | Materialverzeichnis führen | ja | ja | nein | nein (nur ansehen) |
 | Zeiten ansehen | ja (alle) | nein | nein | ja (nur fertige Aufträge) |
 | Zeiten korrigieren | ja | nein | nein | ja |
-| Nachkalkulation | ja | ja (ohne Namen und Ansätze) | nein | ja |
-| Stundenansätze pro Arbeiter und Maschine | ja | nein | nein | ja |
+| Nachkalkulation | ja | ja | nein | ja |
+| Stundenansätze pro Arbeiter und Maschine | ja | nein (nur ansehen) | nein | ja |
 | Transportplan und «Ausser Haus» ansehen | ja | ja | nein | ja |
 | Transport planen, Reihenfolge ändern | ja | ja | nein | nein (nur ansehen) |
 | Zum Verzinker oder Beschichter schicken, zurückmelden | ja | ja | ja (mit dieser Station) | nein (nur ansehen) |
@@ -125,7 +125,7 @@ endet sie, und die Station steht auf «Pausiert» und kann mit «Weiter» fortge
 Menü **«Nachkalkulation»** (Admin, Büro und Buchhaltung): vergleicht bei jedem fertigen Auftrag die gebrauchten Stunden und die Kosten mit
 der Offerte. Alle Beträge sind ohne MWST. Aufträge erscheinen unter «Zu prüfen», sobald sie fertig sind und einen Lagerort haben.
 
-1. **Einmalig Menü «Stundenansätze»** (Admin und Buchhaltung): was eine Stunde die Firma kostet, pro Arbeiter und pro Maschine.
+1. **Einmalig Menü «Stundenansätze»** (Admin und Buchhaltung, das Büro kann sie ansehen): was eine Stunde die Firma kostet, pro Arbeiter und pro Maschine.
    Eine Stunde kostet Arbeiter + Maschine, z. B. 85 + 75 = 160 CHF. Wer keinen eigenen Ansatz hat, zählt mit «Alle ohne eigenen Ansatz».
    Bei Kanten, Schweissen, Entgraten und Walzen gilt der Ansatz der im Auftrag angekreuzten Maschine (z. B. K250), sonst jener der Station.
    Wer wie lange woran gearbeitet hat, nimmt die App aus der Zeiterfassung. Ohne Ansatz werden nur die Stunden verglichen.
@@ -157,9 +157,7 @@ speichert beides beim Auftrag. Jedes Material auf eine eigene Zeile, Stahl, CNS 
   Eingetragene Werte gehen immer vor.
 - Gehören mehrere Aufträge zur selben Offerte, trägt man bei jedem seinen Anteil ein, damit nicht jeder mit dem ganzen Betrag rechnet.
 - Gelbe Hinweise zeigen, was fehlt: Stationen ohne erfasste Zeit, Zeiten über 12 Stunden oder ein anderer Betrag in der Auftragsbestätigung.
-- Admin und Buchhaltung sehen beim Auftrag, wer wie lange woran gearbeitet hat und was es kostet. Das Büro sieht die Stunden pro Station und die
-  Arbeitskosten als eine Summe, ohne Namen und Ansätze, weil diese auf Löhne schliessen lassen. Hat nur eine Person am Auftrag gearbeitet,
-  lässt sich ihr Ansatz aus Summe und Stunden trotzdem ausrechnen.
+- Admin, Büro und Buchhaltung sehen beim Auftrag, wer wie lange woran gearbeitet hat und was es kostet. Die Werkstatt sieht nichts davon.
 - Änderungen an Nachkalkulation und Stundenansätzen kommen ins Protokoll.
 
 ## Auftragsnummer, Scannen, Lagerung

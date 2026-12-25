@@ -69,21 +69,19 @@ class Rates(AppTest):
         s = self.calc(oid)["stationen"][0]
         self.assertEqual((s["minuten"], sum(p["minuten"] for p in s["personen"])), (21, 21))
 
-    def test_office_sees_no_names_or_rates(self):
-        """Das Büro sieht nur die Summe, weil Ansätze auf Löhne schliessen lassen, auch nicht im Auftrag oder im Papierkorb."""
+    def test_who_sees_rates(self):
+        """Das Büro sieht Ansätze und Namen wie die Buchhaltung, darf sie aber nicht ändern; die Werkstatt sieht nichts davon."""
         oid = self.shared_order()
         self.rates(allgemein=80, arbeiter={"Lars": 123.45}, maschinen={"lasern": 61.5})
         self.ok(self.office, "PUT", f"/api/orders/{oid}/nachkalkulation", {"abgeschlossen": True})
-        x = self.calc(oid, self.office)
-        self.assertEqual(x["arbeit"], self.calc(oid)["arbeit"])
-        self.assertEqual([(s["name"], s["minuten"]) for s in x["stationen"]], [("Lasern", 60), ("Kanten", 45)])
-        seen = [x, self.order(oid, self.office)]
-        self.ok(self.office, "DELETE", f"/api/orders/{oid}")
-        seen.append(self.ok(self.office, "GET", "/api/deleted"))
-        for text in map(json.dumps, seen):
-            for secret in ("123.45", "61.5", "ansaetze", "personen"):
-                self.assertNotIn(secret, text)
-        self.assertNotIn("Vera", json.dumps(x))
+        self.assertEqual(self.calc(oid, self.office), self.calc(oid))
+        self.assertEqual(self.ok(self.office, "GET", "/api/ansaetze")["arbeiter"], {"Lars": 123.45})
+        self.refused(403, self.office, "PUT", "/api/ansaetze", {"allgemein": 1})
+        self.refused(403, self.lars, "GET", "/api/ansaetze")
+        self.refused(403, self.lars, "GET", "/api/nachkalkulation")
+        text = json.dumps(self.order(oid, self.lars))
+        for secret in ("123.45", "61.5", "ansaetze"):
+            self.assertNotIn(secret, text)
 
     def test_closed_keeps_rates(self):
         """Eine abgeschlossene Nachkalkulation behält ihre Ansätze, aber nur von Personen, die am Auftrag waren."""

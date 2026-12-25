@@ -60,7 +60,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-25.8"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-25.9"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 # Price list of materials ("Material" in the menu); same values in static/server-client.js.
 MATERIAL_GROUPS = [*MATERIAL_TYPES, "Schrauben/Normteile", "Verbrauchsmaterial", "Anderes"]
@@ -583,18 +583,9 @@ def clean_fields(body):
     return out
 
 
-def without_rates(data):
-    """What people cost is only for the admin and accounting, also where a closed recalculation has kept it."""
-    if (data.get("nachkalkulation") or {}).get("abgeschlossen"):
-        data["nachkalkulation"]["abgeschlossen"].pop("ansaetze", None)
-    return data
-
-
 def visible_order(user, data):
     """What a user may see of an order: transport and trips to other companies are for the office and accounting.
     The workshop sees that an order is away, and the dates only where the person may book, to send it on time."""
-    if user["role"] == "buero":
-        return without_rates(data)
     if user["role"] != "werkstatt":
         return data
     data.pop("transport", None)
@@ -895,9 +886,8 @@ def save_calculation(con, user, oid, data, body):
         data["nr"], {"vorher": before, "nachher": entry, "materialkosten": data.get("materialkosten") or {}})
 
 
-def calculations(con, people=False):
-    """All finished orders with the hours used per station and the offer they belong to. people: with who worked and what each hour costs,
-    only for accounting and the admin."""
+def calculations(con):
+    """All finished orders with the hours used per station and person, what they cost and the offer they belong to. Never for the workshop."""
     orders = {r["id"]: json.loads(r["data"]) for r in con.execute("SELECT id,data FROM orders WHERE deleted=0")}
     offers = {r["nummer"]: OFFER_DEFAULTS | json.loads(r["data"]) for r in con.execute("SELECT nummer,data FROM offers ORDER BY nr")}
     ordered = {o["auftrag"]: nr for nr, o in offers.items() if o.get("auftrag")}   # order number -> offer it was made from
@@ -917,11 +907,6 @@ def calculations(con, people=False):
         offer, own, values = None, times.get(oid, {}), o.get("nachkalkulation") or {}
         work = work_costs(o, own, (values.get("abgeschlossen") or {}).get("ansaetze") or current)
         total = None if any(s["kosten"] is None for s in work) or not any(s["minuten"] for s in work) else round(sum(s["kosten"] for s in work), 2)
-        if not people:
-            without_rates(o)
-            for s in work:
-                for k in ("personen", "maschine", "kosten"):
-                    del s[k]
         if offer_of[oid]:
             nr = offer_of[oid]
             x = offers[nr]
@@ -1721,11 +1706,10 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/nachkalkulation", "/api/ansaetze"):
             if user["role"] == "werkstatt":
                 raise Fail(403, "Die Nachkalkulation sehen nur Büro, Buchhaltung und Admin.")
-            books = user["role"] in ("admin", "buchhaltung")
             if path == "/api/nachkalkulation" and method == "GET":
-                return 200, calculations(con, books)
-            if path == "/api/ansaetze" and not books:
-                raise Fail(403, "Stundenansätze sehen und ändern nur Admin und Buchhaltung.")
+                return 200, calculations(con)
+            if path == "/api/ansaetze" and method != "GET" and user["role"] == "buero":
+                raise Fail(403, "Stundenansätze ändern nur Admin und Buchhaltung.")
             before = hour_rates(con)
             if path == "/api/ansaetze" and method == "GET":
                 return 200, {**before, "personen": rate_people(con), "geraete": [{"key": key, "station": k, "name": art or STATION_NAMES[k], "teil": bool(art)} for key, k, art in machines()]}
