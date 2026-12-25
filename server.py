@@ -25,6 +25,14 @@ STATIC = BASE / "static"
 DATA = Path(os.environ.get("AUFTRAG_DATEN", BASE / "daten"))
 DB = DATA / "auftraege.db"
 BACKUPS = DATA / "backups"
+
+
+def program():
+    """Fingerprint of the program files on the disk."""
+    return hashlib.sha256(b"".join(f.read_bytes() for f in sorted(BASE.glob("*.py")))).hexdigest()
+
+
+RUNNING = program()   # when the files are replaced later, this server is outdated until it is started again
 KEEP_DAYS = 30
 SESSION_HOURS = 12
 ITERATIONS = 600_000
@@ -60,7 +68,6 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-25.9"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 # Price list of materials ("Material" in the menu); same values in static/server-client.js.
 MATERIAL_GROUPS = [*MATERIAL_TYPES, "Schrauben/Normteile", "Verbrauchsmaterial", "Anderes"]
@@ -1425,7 +1432,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise Fail(403, "Dafür fehlt dir die Berechtigung.")
 
         if path == "/api/me" and method == "GET":
-            return 200, {"version": VERSION, "login": login, "name": user["name"], "role": user["role"], "mustChange": bool(user["must_change"]),
+            return 200, {"veraltet": program() != RUNNING, "login": login, "name": user["name"], "role": user["role"], "mustChange": bool(user["must_change"]),
                          "etikett": get_setting(con, "etikett"), "station": user["station"], "scanmode": user["scanmode"], "locked": allowed_stations(user) is not None,
                          "stations": allowed_stations(user) or []}
         if path == "/api/logout" and method == "POST":
