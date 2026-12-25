@@ -19,10 +19,10 @@ Ich bin kein Programmierer: Änderungen kurz und verständlich erklären.
 - `daten/` – `auftraege.db` (SQLite) und `backups/`. **Echte Daten: nie löschen, nie überschreiben, nicht ins Git.**
   Pfad lässt sich mit der Umgebungsvariable `AUFTRAG_DATEN` ändern – für Experimente einen eigenen Datenordner nehmen.
 - `ANLEITUNG.md` – Anleitung für Benutzer. Bei Änderungen am Verhalten mit nachführen.
-- `tests/` – automatische Tests: Nummern, Rechte und Anmeldung, Zeiten, Backups (`helpers.py` startet dafür einen echten Server)
+- `tests/` – automatische Tests: Nummern, Rechte und Anmeldung, Login-Sperre, Zeiten, Backups (`helpers.py` startet dafür einen echten Server)
 - `Caddyfile` – Beispiel für HTTPS mit Caddy.
 
-Datenbank-Tabellen: `users` (`station` = Standard, `stations` = feste Stationen bei `locked`), `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung), `offers` (Offerten), `confirmations` (Auftragsbestätigungen), `settings` (Einstellungen als JSON: `automatik`, `etikett`, `ansaetze`, `automatik_stand`), `materials` (Materialverzeichnis, alles als JSON in `data`), `customers` (Name, Adresse, `kontakte` als JSON-Liste; wird beim Speichern eines Auftrags nachgeführt; im Auftrag steht die Kontaktperson in `telefon`).
+Datenbank-Tabellen: `users` (`station` = Standard, `stations` = feste Stationen bei `locked`), `sessions`, `login_fails` (Fehlversuche beim Anmelden, überstehen einen Neustart), `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung), `offers` (Offerten), `confirmations` (Auftragsbestätigungen), `settings` (Einstellungen als JSON: `automatik`, `etikett`, `ansaetze`, `automatik_stand`), `materials` (Materialverzeichnis, alles als JSON in `data`), `customers` (Name, Adresse, `kontakte` als JSON-Liste; wird beim Speichern eines Auftrags nachgeführt; im Auftrag steht die Kontaktperson in `telefon`).
 Material von Scheren/Sägen steht im Auftrag unter `material`.
 Zeitpunkte überall in Sekunden seit 1970 speichern (`time.time()`, mit Nachkommastellen), nie in Millisekunden; die Oberfläche rechnet erst beim Anzeigen um (`fmtTime`, `nowSeconds` in app.js).
 Ältere Aufträge rechnet `unify_timestamps()` bei jedem Start um, falls noch Millisekunden vorkommen (vorher Backup `vor-umstellung-….db`, wird nie automatisch gelöscht). Alte Protokolleinträge behalten die Millisekunden, das Protokoll ist unveränderlich.

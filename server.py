@@ -66,7 +66,7 @@ MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 MATERIAL_GROUPS = [*MATERIAL_TYPES, "Schrauben/Normteile", "Verbrauchsmaterial", "Anderes"]
 MATERIAL_UNITS = ["kg", "100 kg", "t", "m", "m²", "Stk", "Tafel", "Stange", "Liter"]
 LOCK = threading.Lock()      # serialises all changes
-FAILS = {}                   # login -> [timestamps of failed attempts]
+LOGIN_FAILS, LOGIN_WAIT = 5, 900   # after 5 failed attempts a name is locked for 15 minutes
 TROUBLE = Stoerungen(DATA)   # errors of the server and the backups, shown to the admin
 
 
@@ -108,6 +108,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, login TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
           role TEXT NOT NULL, salt BLOB NOT NULL, hash BLOB NOT NULL, active INTEGER NOT NULL DEFAULT 1, must_change INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS login_fails(login TEXT NOT NULL, ts REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY, data TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY, ts TEXT NOT NULL, login TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS log_no_update BEFORE UPDATE ON log BEGIN SELECT RAISE(ABORT,'Protokoll ist unveraenderlich'); END;
@@ -498,6 +499,8 @@ def set_password(con, user_id, password, must_change):
     salt = secrets.token_bytes(16)
     con.execute("UPDATE users SET salt=?, hash=?, must_change=? WHERE id=?", (salt, hash_pw(password, salt), must_change, user_id))
     con.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+    # A new password lifts the lock, otherwise "passwort admin" would not help right away.
+    con.execute("DELETE FROM login_fails WHERE login=(SELECT login FROM users WHERE id=?)", (user_id,))
 
 
 def check_stations(station, stations, locked):
@@ -1334,12 +1337,11 @@ class Handler(BaseHTTPRequestHandler):
         login, password = str(body.get("login", "")).strip().casefold()[:60], str(body.get("password", ""))[:200]
         now = time.time()
         with LOCK, database() as con:
-            recent = [t for t in FAILS.get(login, []) if now - t < 900]
-            if len(recent) >= 5:
+            # Kept in the database so that a restart does not lift a lock. abs(): a clock that was wrong must not lock for years.
+            con.execute("DELETE FROM login_fails WHERE abs(?-ts)>=?", (now, LOGIN_WAIT))
+            if con.execute("SELECT COUNT(*) FROM login_fails WHERE login=?", (login,)).fetchone()[0] >= LOGIN_FAILS:
                 raise Fail(429, "Zu viele Fehlversuche. Bitte 15 Minuten warten.")
-            if len(FAILS) > 1000:
-                FAILS.clear()
-            FAILS[login] = recent + [now]   # counts as failed until proven otherwise, so parallel attempts are limited too
+            con.execute("INSERT INTO login_fails VALUES(?,?)", (login, now))   # counts as failed until proven otherwise, so parallel attempts are limited too
             user = con.execute("SELECT * FROM users WHERE login=? AND active=1", (login,)).fetchone()
         # Hashing is slow on purpose and must not hold the lock, otherwise every login would stop the whole workshop.
         # Hash even for unknown logins so the response time does not reveal which logins exist.
@@ -1350,7 +1352,7 @@ class Handler(BaseHTTPRequestHandler):
             # The account may have been blocked or given a new password in the meantime.
             good = good and con.execute("SELECT 1 FROM users WHERE id=? AND active=1 AND hash=?", (user["id"], user["hash"])).fetchone()
             if good:
-                FAILS.pop(login, None)
+                con.execute("DELETE FROM login_fails WHERE login=?", (login,))
                 con.execute("DELETE FROM sessions WHERE expires<?", (now,))
                 con.execute("INSERT INTO sessions VALUES(?,?,?)", (hashlib.sha256(token.encode()).hexdigest(), user["id"], now + SESSION_HOURS * 3600))
             log(con, login or "-", "Angemeldet" if good else "Anmeldung fehlgeschlagen")
