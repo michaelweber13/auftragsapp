@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from xml.sax.saxutils import escape
+import materialkosten
 from stoerungen import Stoerungen
 
 BASE = Path(__file__).resolve().parent
@@ -588,6 +589,7 @@ def visible_order(user, data):
         return data
     data.pop("transport", None)
     data.pop("nachkalkulation", None)
+    data.pop("materialkosten", None)
     for station, (trip, planned, _) in OUTSIDE.items():
         if allowed_stations(user) is not None and station not in allowed_stations(user):
             data.pop(planned, None)
@@ -748,6 +750,57 @@ def clean_rates(body):
     return {"allgemein": optional(body.get("allgemein"), 0, 10000, wrong), "stationen": {k: v for k, v in own.items() if v is not None}}
 
 
+def price_list(con):
+    return [{"id": r["id"], **json.loads(r["data"])} for r in con.execute("SELECT * FROM materials ORDER BY id")]
+
+
+def price_pieces(entry, items):
+    """Reads the material text of a station and adds the price of each piece where exactly one entry of the price list fits best."""
+    pieces = materialkosten.read_pieces(entry)
+    for p in pieces:
+        found = materialkosten.prices(p, items)
+        if len(found) == 1:
+            p["preis"] = found[0]
+    return pieces
+
+
+def material_costs(data, items):
+    """Material of an order as {station: pieces}. A price found once stays with the order, later changes of the price list leave it alone.
+    The office can take the new price by hand. Pieces without a price are looked up again until the recalculation is closed."""
+    stored, closed, out = data.get("materialkosten") or {}, bool((data.get("nachkalkulation") or {}).get("abgeschlossen")), {}
+    for station, entry in (data.get("material") or {}).items():
+        pieces = stored.get(station)
+        if not closed:
+            fresh = price_pieces(entry, items)
+            # Orders of an earlier version have nothing stored yet.
+            pieces = [old if old.get("preis") else new for old, new in zip(pieces, fresh)] if pieces and [p["text"] for p in pieces] == [p["text"] for p in fresh] else fresh
+        if pieces:
+            out[station] = pieces
+    return out
+
+
+def shown_costs(data, items):
+    """The same for the page: one list of pieces with a readable description and the entries to choose from."""
+    closed = bool((data.get("nachkalkulation") or {}).get("abgeschlossen"))
+    return [{"station": station, "nr": i, "text": p["text"], "fehler": p.get("fehler", ""), "beschrieb": "" if "fehler" in p else materialkosten.describe(p),
+             "ohne_stueck": "fehler" not in p and p["stueck"] is None, "preis": p.get("preis"), "auswahl": [] if closed else materialkosten.prices(p, items)}
+            for station, pieces in material_costs(data, items).items() for i, p in enumerate(pieces)]
+
+
+def choose_prices(data, choices, items):
+    """Keeps the prices with the order. choices: [{"station", "nr", "id"}], picked where several entries of the price list fit."""
+    costs = material_costs(data, items)
+    if not isinstance(choices, list) or len(choices) > 200:
+        raise Fail(400, "Ungültige Auswahl beim Material.")
+    for c in choices:
+        try:
+            piece = costs[c["station"]][int(c["nr"])]
+            piece["preis"] = next(x for x in [*materialkosten.prices(piece, items), piece.get("preis")] if x and x["id"] == c["id"])
+        except (KeyError, IndexError, TypeError, ValueError, StopIteration):
+            raise Fail(400, "Das Material oder der Preis hat sich inzwischen geändert. Bitte die Seite neu öffnen.")
+    return costs
+
+
 def save_calculation(con, user, oid, data, body):
     """What is typed by hand for one order. An empty amount or empty hours mean: as in the offer.
     Closing keeps the hourly rates of that day, so later changes of the rates leave the result alone."""
@@ -761,13 +814,19 @@ def save_calculation(con, user, oid, data, body):
         raise Fail(400, "Bemerkung: höchstens 1000 Zeichen.")
     entry["bemerkung"] = entry["bemerkung"].strip()
     closed = (before or {}).get("abgeschlossen")
+    if not closed:
+        costs = choose_prices(data, body.get("materialwahl", []), price_list(con))
+        if costs:
+            data["materialkosten"] = costs
+        else:
+            data.pop("materialkosten", None)
     if body.get("abgeschlossen"):
         entry["abgeschlossen"] = closed or {"zeit": time.time(), "wer": user["name"], "ansaetze": get_setting(con, "ansaetze")}
     data["nachkalkulation"] = entry
     save_order(con, oid, data)
     now = entry.get("abgeschlossen")
     log(con, user["login"], "Nachkalkulation " + ("abgeschlossen" if now and not closed else "wieder geöffnet" if closed and not now else "gespeichert"),
-        data["nr"], {"vorher": before, "nachher": entry})
+        data["nr"], {"vorher": before, "nachher": entry, "materialkosten": data.get("materialkosten") or {}})
 
 
 def calculations(con):
@@ -781,7 +840,7 @@ def calculations(con):
         c = json.loads(r["data"])
         if c.get("auftrag") and offer_total(c)[0]:
             confirmed[c["auftrag"]] = {"nr": r["nummer"], "netto": offer_total(c)[0]}   # the latest one counts
-    times = {}
+    times, items = {}, price_list(con)
     for r in con.execute("SELECT * FROM times WHERE void=0"):
         times.setdefault(r["order_id"], {}).setdefault(r["station"], []).append(r)
     out = []
@@ -804,6 +863,7 @@ def calculations(con):
                                   for k in sorted(own, key=STATIONS.index)],
                     "ohne_zeit": [STATION_NAMES[k] for k in o["route"] if k not in OUTSIDE and k not in own],
                     "extern": [STATION_NAMES[k] for k in o["route"] if k in OUTSIDE],
+                    "materialkosten": shown_costs(o, items),
                     "material": " / ".join(filter(None, map(material_text, (o.get("material") or {}).values())))})
     return out
 
@@ -1399,9 +1459,14 @@ class Handler(BaseHTTPRequestHandler):
                     material[station] = entry
                 else:
                     material.pop(station, None)
+                costs = data.setdefault("materialkosten", {})
+                pieces = costs[station] = price_pieces(entry, price_list(con))
+                if not pieces:
+                    costs.pop(station)
                 save_order(con, oid, data)
-                log(con, login, "Material erfasst", data["nr"], {"station": STATION_NAMES[station], "vorher": before, "nachher": material_text(material.get(station))})
-                return 200, {"ok": True}
+                log(con, login, "Material erfasst", data["nr"], {"station": STATION_NAMES[station], "vorher": before, "nachher": material_text(material.get(station)), "kosten": pieces})
+                # Everybody may know the weight, but the prices are not for the workshop.
+                return 200, {"ok": True, "teile": [p["fehler"] if "fehler" in p else materialkosten.describe(p) for p in pieces]}
             if sub == "/verzinkerei" and method == "POST":
                 data = get_order(con, oid)
                 if "verzinken" not in data["route"]:
@@ -1670,8 +1735,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise Fail(403, "Materialpreise sehen nur Büro, Buchhaltung und Admin.")
             mid = int(m.group(1)) if m.group(1) else None
             if method == "GET" and mid is None:
-                rows = [{"id": r["id"], **json.loads(r["data"])} for r in con.execute("SELECT * FROM materials")]
-                return 200, sorted(rows, key=lambda r: (MATERIAL_GROUPS.index(r["gruppe"]), r["bezeichnung"].casefold(), r["lieferant"].casefold()))
+                return 200, sorted(price_list(con), key=lambda r: (MATERIAL_GROUPS.index(r["gruppe"]), r["bezeichnung"].casefold(), r["lieferant"].casefold()))
             if (method == "POST" and mid is None) or (method == "PATCH" and mid is not None):
                 return 200, {"ok": True, "id": save_material(con, login, clean_material(body), mid)}
             if method == "DELETE" and mid is not None:

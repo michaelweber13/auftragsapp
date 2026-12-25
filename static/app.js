@@ -476,6 +476,8 @@ function contactField(old){
 
 const MATERIAL = ["scheren","saegen"];
 // "Stahl, CNS · Blech 3 mm"; older entries are plain text.
+// Weight worked out from the sizes, for the office; the workshop does not get these details.
+const materialWeight = l => l?.length && l.every(p => p.kg) ? ` (${l.reduce((n,p) => n + p.kg, 0).toLocaleString("de-CH",{maximumFractionDigits:1})} kg)` : "";
 const materialText = m => !m ? "" : typeof m === "string" ? m : [m.arten?.join(", "), m.text].filter(Boolean).join(" · ");
 
 function afterDone(id,k){
@@ -565,7 +567,7 @@ function renderOrder(v){
     has("pulvern") && fact("Farbe Pulverbeschichten", o.pulver_farbe || "noch nicht festgelegt"),
     has("verzinken") && fact("Angebotsnummer Verzinkerei", o.verzinkerei_offerte || "noch nicht erfasst", (mayBook("verzinken") || office) && window.askGalv && el("button",{type:"button",className:"quiet",textContent:o.verzinkerei_offerte ? "Ändern" : "Eingeben",onclick:() => window.askGalv(o)})),
     ...route(o).filter(k => OUTSIDE[k] && o[OUTSIDE[k].trip] && stepState(o,k) === 2).map(k => fact(OUTSIDE[k].who, `${o[OUTSIDE[k].trip].versand ? `verschickt ${fmtDate(o[OUTSIDE[k].trip].versand)}, ` : ""}zurück ${fmtTime(o.st[k].ende)}`)),
-    ...route(o).filter(k => MATERIAL.includes(k) && (o.material?.[k] || stepState(o,k) === 2)).map(k => fact("Material " + NAME[k], materialText(o.material?.[k]) || "noch nicht erfasst", mayBook(k) && window.askMaterial && el("button",{type:"button",className:"quiet",textContent:"Ändern",onclick:() => window.askMaterial(o,k)})))].filter(Boolean);
+    ...route(o).filter(k => MATERIAL.includes(k) && (o.material?.[k] || stepState(o,k) === 2)).map(k => fact("Material " + NAME[k], (materialText(o.material?.[k]) || "noch nicht erfasst") + materialWeight(o.materialkosten?.[k]), mayBook(k) && window.askMaterial && el("button",{type:"button",className:"quiet",textContent:"Ändern",onclick:() => window.askMaterial(o,k)})))].filter(Boolean);
   const delivery = [fact("Auslieferung", o.lieferart === "Abholung" ? "Wird abgeholt" : o.lieferart),
     fact("Transport", [fmtDate(o.transport?.datum), o.transport?.bemerkung].filter(Boolean).join(", ")),
     fact("Adresse", o.adresse), fact("Kontakt", o.telefon), fact("Offerte", o.offerte)].filter(Boolean);

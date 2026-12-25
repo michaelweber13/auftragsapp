@@ -129,10 +129,27 @@ der Offerte. Alle Beträge sind ohne MWST. Aufträge erscheinen unter «Zu prüf
    Ohne Ansatz werden nur die Stunden verglichen.
 2. **Beim Schreiben der Offerte** unten «Geplante Stunden» eintragen. Sie sind nur intern und werden nicht gedruckt. Leer lassen, wenn die
    Stunden als Positionen mit der Einheit «Std» oder «h» in der Offerte stehen, dann zählt die App diese zusammen.
-3. **Auftrag anklicken:** Offertbetrag, geplante und gebrauchte Stunden stehen schon da. Materialkosten und Fremdarbeiten (z. B. Verzinken)
-   von Hand eintragen. Ergebnis = Offerte − Arbeit − Material − Fremdarbeiten. Solange Kosten fehlen, steht «vorläufig» dabei.
+3. **Auftrag anklicken:** Offertbetrag, geplante und gebrauchte Stunden stehen schon da. Materialkosten rechnet die App selber aus, wenn sie
+   Masse und Preis kennt (siehe unten), sonst wie die Fremdarbeiten (z. B. Verzinken) von Hand eintragen. Ergebnis = Offerte − Arbeit − Material − Fremdarbeiten. Solange Kosten fehlen, steht «vorläufig» dabei.
 4. **«Abschliessen»**, wenn alles stimmt. Der Auftrag wechselt zu «Abgeschlossen» und behält die Stundenansätze von diesem Tag. Spätere
    Korrekturen an den Zeiten oder an der Offerte wirken sich weiterhin aus. «Wieder öffnen» geht jederzeit.
+
+**Materialkosten automatisch:** Schreibt die Werkstatt bei Scheren oder Sägen die Masse dazu, rechnet die App Gewicht und Kosten aus und
+speichert beides beim Auftrag. Jedes Material auf eine eigene Zeile, Stahl, CNS oder Alu ankreuzen:
+
+| So schreiben | So rechnet die App |
+|---|---|
+| `Blech 3 mm 2000 x 1300 mm, 2 Stück` | Gewicht × Preis pro kg (auch pro 100 kg oder t), Fläche × Preis pro m², oder Preis pro Tafel bei genau dieser Grösse |
+| `Rohr 40x40x3 2500 mm, 4 Stück` | anteilig nach Länge: Ein Preis pro «Stk» oder «Stange» gilt für 6 m, 2 m kosten also einen Drittel. Auch Preise pro m oder kg gehen |
+
+- Flachstahl, Rund- und Vierkantmaterial, Winkel, IPE, HEA, UNP usw. rechnet die App wie Rohre. Bei Winkeln und Trägern kennt sie das Gewicht nicht.
+- **Im Materialverzeichnis** muss die Bezeichnung die Masse nennen: `Blech S235 3 mm`, `Rohr 40x40x3`. Hat eine Stange nicht 6 m, die Länge
+  dazuschreiben: `Rohr 40x40x3 12 m`. Ein Eintrag ohne Dicke, z. B. `Blech S235` pro kg, gilt für alle Bleche ohne eigenen Eintrag.
+- Fehlt die Stückzahl, rechnet die App mit 1 Stück und weist darauf hin. Verschnitt ist nicht eingerechnet.
+- Passen mehrere Einträge (z. B. zwei Lieferanten), wählt man in der Nachkalkulation einen aus. Kann die App etwas nicht lesen oder fehlt der
+  Preis, steht das rot dabei, und es zählt nur ein von Hand eingetragener Betrag. Ein eingetragener Betrag geht immer vor.
+- Der gefundene Preis bleibt beim Auftrag. Ändert er sich später im Verzeichnis, kann man den neuen in der Nachkalkulation übernehmen.
+- Gewichte: Stahl 7.85, CNS 7.9, Alu 2.7 kg/dm³. Die Werkstatt sieht beim Speichern das Gewicht, aber keine Preise.
 
 - Die Offerte wird über die Offertennummer im Auftrag gefunden. Ist sie nicht in der App, Betrag und geplante Stunden selber eintragen.
   Eingetragene Werte gehen immer vor.

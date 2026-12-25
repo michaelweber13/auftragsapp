@@ -186,15 +186,15 @@ const VERSION = "2026-12-25.7";   // same value as in server.py
     if (document.querySelector("dialog.material") || me.role === "buchhaltung") return then?.();
     const old = order.material?.[station], oldText = typeof old === "string" ? old : old?.text || "";
     const boxes = KINDS.map(k => el("input",{type:"checkbox",value:k,checked:!!old?.arten?.includes(k)}));
-    const text = el("textarea",{rows:3,maxLength:500,value:oldText,placeholder:"z.B. Blech 3 mm, 2 Tafeln 1500 × 3000"});
+    const text = el("textarea",{rows:3,maxLength:500,value:oldText,placeholder:"z. B. Blech 3 mm 2000 x 1300 mm, 2 Stück\nRohr 40x40x3 2500 mm, 4 Stück"});
     const error = el("div",{className:"late",role:"alert"});
     const f = el("form",{}, el("div",{className:"row kinds"}, ...boxes.map(b => el("label",{className:"check"}, b, b.value))),
-      el("label",{},"Genauer (freiwillig)",text), error,
+      el("label",{},"Genauer (freiwillig)",text), el("span",{className:"muted",textContent:"Jedes Material auf eine eigene Zeile, mit Grösse und Stückzahl. Dann rechnet die App Gewicht und Kosten aus."}), error,
       el("div",{className:"row"}, el("button",{className:"primary",textContent:"Material speichern"}),
         el("button",{type:"button",textContent:"Später eintragen",onclick:() => d.close()})));
     f.onsubmit = async e => {
       e.preventDefault();
-      try { await write("POST",`/api/orders/${order.id}/material`,{station,arten:boxes.filter(b => b.checked).map(b => b.value),text:text.value}); say("Material gespeichert"); d.close(); }
+      try { const {teile} = await write("POST",`/api/orders/${order.id}/material`,{station,arten:boxes.filter(b => b.checked).map(b => b.value),text:text.value}); say(["Material gespeichert", ...teile].join(" · ")); d.close(); }
       catch (x) { error.textContent = x.message; }
     };
     const d = dialog(`Auftrag ${order.nr}: Material ${NAME[station]}`, false, el("p",{textContent:order.kunde}), f);
@@ -909,7 +909,10 @@ const VERSION = "2026-12-25.7";   // same value as in server.py
       const amount = typed(w.betrag) ?? offer?.netto ?? null, hours = typed(w.stunden) ?? offer?.stunden ?? null;
       const min = x.stationen.reduce((n,s) => n + s.minuten, 0), lines = x.stationen.map(s => ({...s, rate:rate(s.key), cost:rate(s.key) == null ? null : s.minuten / 60 * rate(s.key)}));
       const work = min && lines.every(s => s.cost != null || !s.minuten) ? lines.reduce((n,s) => n + (s.cost || 0), 0) : null;
-      const cost = work == null ? null : work + (typed(w.material) || 0) + (typed(w.fremd) || 0), result = amount == null || cost == null ? null : amount - cost;
+      // The price list gives the material only when every piece has a price; a part of it would look too cheap.
+      const chosen = x.materialkosten.map(p => { const id = w.wahl?.[p.station + p.nr]; return (id && p.auswahl.find(a => a.id === id)) || p.preis; });
+      const listed = chosen.length && chosen.every(Boolean) ? chosen.reduce((n,p) => n + p.kosten, 0) : null, material = typed(w.material) ?? listed;
+      const cost = work == null ? null : work + (material || 0) + (typed(w.fremd) || 0), result = amount == null || cost == null ? null : amount - cost;
       const missing = [
         shared && amount == null && `Die Offerte ${x.vorlage.nr} gilt auch für ${x.vorlage.auftraege.length > 1 ? "die Aufträge" : "Auftrag"} ${x.vorlage.auftraege.join(", ")}. Bitte den Anteil dieses Auftrags eintragen.`,
         !shared && amount == null && (x.vorlage ? `Die Offerte ${x.vorlage.nr} hat keinen Preis. Bitte den Offertbetrag eintragen.` : x.offerte ? `Die Offerte ${x.offerte} ist nicht in der App. Bitte den Offertbetrag eintragen.` : "Keine Offerte zum Auftrag gefunden. Bitte den Offertbetrag eintragen."),
@@ -918,11 +921,12 @@ const VERSION = "2026-12-25.7";   // same value as in server.py
         min > 0 && work == null && "Der Stundenansatz fehlt. Er wird in der Liste unter «Stundenansätze» eingetragen.",
         min > 0 && x.ohne_zeit.length > 0 && `Ohne erfasste Zeit: ${x.ohne_zeit.join(", ")}.`,
         x.stationen.some(s => s.pruefen) && "Eine Zeit ist länger als 12 Stunden, vermutlich ging das Beenden vergessen.",
-        typed(w.material) == null && "Materialkosten sind noch nicht eingetragen.",
+        material == null && (x.materialkosten.length ? "Materialkosten fehlen noch, siehe unten bei «Material»." : "Materialkosten sind noch nicht eingetragen."),
+        typed(w.material) == null && listed != null && x.materialkosten.some(p => p.ohne_stueck) && "Beim Material fehlt eine Stückzahl, gerechnet wird mit 1 Stück.",
         x.extern.length > 0 && typed(w.fremd) == null && `Kosten für ${x.extern.join(" und ")} sind noch nicht eingetragen.`].filter(Boolean);
       // Costs that are still missing make the result look better than it is.
-      const early = typed(w.material) == null || (x.extern.length > 0 && typed(w.fremd) == null) || x.ohne_zeit.length > 0;
-      return {early, amount, hours, min, lines, work, cost, result, missing, percent:result != null && amount ? result / amount * 100 : null, over:hours == null || !min ? null : min - Math.round(hours * 60)};
+      const early = material == null || (x.extern.length > 0 && typed(w.fremd) == null) || x.ohne_zeit.length > 0;
+      return {early, chosen, listed, material, amount, hours, min, lines, work, cost, result, missing, percent:result != null && amount ? result / amount * 100 : null, over:hours == null || !min ? null : min - Math.round(hours * 60)};
     }
     const percentText = c => c.percent == null ? "" : signed(Math.round(c.percent * 10) / 10, n => n.toLocaleString("de-CH")) + "\u00a0%";
     const about = x => [x.beschrieb, x.menge && x.menge + " Stk."].filter(Boolean).join(", ");
@@ -964,6 +968,19 @@ const VERSION = "2026-12-25.7";   // same value as in server.py
     function drawOrder(x){
       const closed = x.werte.abgeschlossen, w = {...x.werte}, view = el("div",{className:"stackwide"}), hints = el("div",{className:"stackwide"}), offer = x.vorlage?.auftraege.length ? null : x.vorlage;
       const pair = (a, b, className) => el("div",{className:"pair " + (className || "")}, el("span",{textContent:a}), el("span",{textContent:b}));
+      let materialInput = null;
+      // One piece of material: what the app read, its weight, and the price it found or the ones to choose from.
+      const pieceRow = (p, price) => {
+        const pick = !closed && p.auswahl.length > 1 && select("Preis für " + p.text, [["","Preis wählen"], ...p.auswahl.map(a => [String(a.id), `${a.lieferant || a.bezeichnung}: ${chf(a.kosten)} CHF`])], price ? String(price.id) : "",
+          e => { w.wahl = {...w.wahl, [p.station + p.nr]:Number(e.target.value) || null}; dirty = true; update(); });
+        const newer = !closed && price && p.auswahl.find(a => a.id === price.id && a.kosten !== price.kosten);
+        return el("div",{className:"entry piece"}, el("div",{}, el("b",{textContent:p.text}),
+            el("div",{className:p.fehler ? "late" : "muted",textContent:p.fehler ? p.fehler + ". Betrag bitte von Hand eintragen." : p.beschrieb}),
+            price ? el("div",{className:"muted",textContent:`${price.bezeichnung}${price.lieferant ? ", " + price.lieferant : ""}: ${priceText(price.preis)} pro ${price.einheit}, Preis vom ${fmtDate(price.stand)}`})
+              : !p.fehler && el("div",{className:"late",textContent:p.auswahl.length > 1 ? "Mehrere Preise passen, bitte wählen." : "Kein passender Preis im Materialverzeichnis."}), pick,
+            newer && el("button",{type:"button",className:"link",textContent:`Neuen Preis aus dem Verzeichnis nehmen: ${chf(newer.kosten)}`,onclick:() => { w.wahl = {...w.wahl, [p.station + p.nr]:newer.id}; dirty = true; update(); }})),
+          el("b",{className:"hours",textContent:price ? chf(price.kosten) : "–"}));
+      };
       const update = () => {
         const c = calc(x, w);
         view.replaceChildren(
@@ -972,11 +989,14 @@ const VERSION = "2026-12-25.7";   // same value as in server.py
             c.over != null && pair(c.over > 0 ? "Mehr gebraucht" : c.over < 0 ? "Weniger gebraucht" : "Unterschied", clock(Math.abs(c.over)), "sum " + (c.over ? good(-c.over) : "")) || ""),
           el("div",{className:"card"}, el("h2",{textContent:"Franken, ohne MWST"}),
             pair("Offerte", c.amount == null ? "fehlt" : chf(c.amount)), pair("Arbeit", c.work == null ? "offen" : "− " + chf(c.work)),
-            pair("Material", typed(w.material) == null ? "nicht eingetragen" : "− " + chf(typed(w.material))), pair("Fremdarbeiten", typed(w.fremd) == null ? "nicht eingetragen" : "− " + chf(typed(w.fremd))),
+            pair("Material", c.material == null ? "nicht eingetragen" : "− " + chf(c.material)), pair("Fremdarbeiten", typed(w.fremd) == null ? "nicht eingetragen" : "− " + chf(typed(w.fremd))),
             pair(c.result != null && c.early ? "Ergebnis, vorläufig" : "Ergebnis", c.result == null ? "offen" : francs(c.result) + (c.percent == null ? "" : ` (${percentText(c)})`), "sum " + (c.result == null ? "" : good(c.result)))),
           el("div",{className:"card"}, el("h2",{textContent:"Arbeit pro Station"}),
             x.stationen.length ? table(["Station","Stunden","Ansatz CHF","Kosten CHF"], c.lines.map(s => el("tr",{}, cell(s.name + (s.art ? ` (${s.art})` : "")), cell(clock(s.minuten),"num" + (s.pruefen ? " late" : "")), cell(s.rate == null ? "–" : chf(s.rate),"num"), cell(s.cost == null ? "–" : chf(s.cost),"num"))), "work")
-              : el("p",{className:"muted",textContent:"Keine Stunden erfasst."})));
+              : el("p",{className:"muted",textContent:"Keine Stunden erfasst."})),
+          x.materialkosten.length ? el("div",{className:"card"}, el("h2",{textContent:"Material"}), ...x.materialkosten.map((p,i) => pieceRow(p, c.chosen[i])),
+            typed(w.material) != null && el("div",{className:"muted",textContent:`Gerechnet wird mit dem von Hand eingetragenen Betrag von ${chf(typed(w.material))}.`})) : "");
+        if (materialInput) materialInput.placeholder = c.listed == null ? "" : `${chf(c.listed)} berechnet`;
         const used = c.amount != null && x.ab && Math.abs(x.ab.netto - c.amount) >= 0.01 && `In der Auftragsbestätigung ${x.ab.nr} stehen ${chf(x.ab.netto)} CHF ohne MWST, gerechnet wird mit ${chf(c.amount)}.`;
         const all = [...c.missing, used].filter(Boolean);
         hints.replaceChildren(all.length ? el("div",{className:"similar"}, el("ul",{}, ...all.map(textContent => el("li",{textContent})))) : "");
@@ -986,7 +1006,7 @@ const VERSION = "2026-12-25.7";   // same value as in server.py
       const save = async close => {
         error.textContent = "";
         try {
-          await api("PUT",`/api/orders/${x.id}/nachkalkulation`,{...w,abgeschlossen:close});
+          await api("PUT",`/api/orders/${x.id}/nachkalkulation`,{...w,abgeschlossen:close,materialwahl:x.materialkosten.filter(p => w.wahl?.[p.station + p.nr]).map(p => ({station:p.station,nr:p.nr,id:w.wahl[p.station + p.nr]}))});
           dirty = false; say(close ? `Nachkalkulation ${x.nr} abgeschlossen` : closed ? `Nachkalkulation ${x.nr} wieder geöffnet` : "Nachkalkulation gespeichert");
           await load(); draw(); refresh();
         } catch (e) { error.textContent = e.message; }
@@ -1001,6 +1021,7 @@ const VERSION = "2026-12-25.7";   // same value as in server.py
         el("div",{className:"row"}, ...(closed ? [el("button",{type:"button",textContent:"Wieder öffnen",onclick:() => save(false)})]
           : [el("button",{className:"primary",textContent:"Speichern"}), el("button",{type:"button",onclick:() => save(true)}, icon("check"), "Abschliessen")])));
       f.onsubmit = e => { e.preventDefault(); if (!closed) save(false); };
+      materialInput = f.querySelectorAll("input")[2];
       update();
       return [
         el("div",{className:"row"}, el("button",{type:"button",className:"back",onclick:() => { if (!leave()) return; openOrder = ""; draw(); }}, icon("left"), "Nachkalkulation"), el("span",{className:"grow"}),
@@ -1106,10 +1127,12 @@ const VERSION = "2026-12-25.7";   // same value as in server.py
     timer = setTimeout(refresh, 4000);
   }
   async function write(method, path, body){
-    try { await api(method, path, body); }
+    let answer;
+    try { answer = await api(method, path, body); }
     catch (x) { setTimeout(() => say(x.message)); throw x; }
     if (path.startsWith("/api/orders/") && (method === "PUT" || method === "PATCH")) loadCustomers();
     await refresh();
+    return answer;
   }
   const db = { collection: () => ({
     onSnapshot(next){ listener = next; refresh(); },
