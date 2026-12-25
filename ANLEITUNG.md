@@ -77,6 +77,7 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 | Offerten schreiben | ja | ja | nein | nein (nur ansehen) |
 | Auftragsbestätigungen schreiben | ja | ja | nein | ja |
 | Material erfassen und ändern | ja | ja | nein | ja |
+| Material aus Excel übernehmen, Abkürzungen ändern | ja | ja | nein | ja |
 | Material löschen | ja | ja | nein | nein |
 | Zeiten ansehen | ja (alle) | nein | nein | ja (nur fertige Aufträge) |
 | Zeiten korrigieren | ja | nein | nein | ja |
@@ -235,8 +236,19 @@ speichert beides beim Auftrag. Jedes Material auf eine eigene Zeile, Stahl, CNS 
 - **Materialverzeichnis** (Menü «Material»; Admin, Büro und Buchhaltung führen es, löschen können nur Admin und Büro, die Werkstatt sieht es nicht): Pro Material
   Bezeichnung, Gruppe, Lieferant, Artikelnummer, Preis in CHF exkl. MWST, Einheit (z. B. kg, 100 kg, m, Tafel) und Bemerkung.
   Ein Klick auf die Zeile öffnet das Material zum Ändern oder Löschen. Wird der Preis geändert, setzt die App «Preis vom» auf heute;
-  das Datum lässt sich anpassen. Der Preis darf leer bleiben. Dasselbe Material kann es bei mehreren Lieferanten geben.
-  Jede Änderung steht mit altem und neuem Preis im Protokoll. Die Preise trägt man von Hand ein, ein Abgleich mit einem Lieferanten ist nicht eingebaut.
+  das Datum lässt sich anpassen. Der Preis darf leer bleiben. Dasselbe Material kann es bei mehreren Lieferanten geben, beim selben Lieferanten nur mit verschiedenen Artikelnummern.
+  Jede Änderung steht mit altem und neuem Preis im Protokoll. Einen direkten Abgleich mit einem Lieferanten gibt es nicht, Preislisten lassen sich aber aus Excel übernehmen.
+- **Material aus Excel übernehmen** («Material» → «Aus Excel übernehmen»; Admin, Büro und Buchhaltung): Datei (.xlsx oder .csv) und Lieferant wählen.
+  Die App zeigt zuerst eine **Vorschau** mit allem, was neu ist, sich ändert oder ausgelassen wird. Gespeichert wird erst mit «Einträge übernehmen».
+  - Vorhandenes Material bekommt den neuen Preis, neues kommt dazu. Was in der Datei fehlt, bleibt unverändert; gelöscht wird nie etwas.
+  - Wiedererkannt wird Material an Lieferant und Artikelnummer, sonst an Lieferant und Bezeichnung. Die Bezeichnung in der App bleibt, wie sie ist.
+  - Die Spalten erkennt die App an den Überschriften, auch wenn darüber ein Briefkopf steht. Stimmt etwas nicht oder fehlt eine Spalte, unter «Spalten der Datei» wählen.
+  - Zeilen ohne Preis oder mit unbekannter Einheit werden ausgelassen und mit Grund aufgeführt. Weicht ein Preis stark ab oder ist die Einheit anders, steht das rot zuoberst.
+  - Preise in Euro, inkl. MWST oder vor Rabatt rechnet die App nicht um, sie weist nur darauf hin.
+  - «Jetzige Liste als Excel herunterladen» gibt die Liste als Datei aus. Sie dient auch als Vorlage: ändern, ergänzen und wieder hochladen.
+  - Im Protokoll steht pro Datei ein Eintrag mit allen alten und neuen Preisen. Alte Excel-Dateien (.xls) zuerst in Excel als .xlsx speichern.
+- **Abkürzungen** («Material» → «Abkürzungen»; Admin, Büro und Buchhaltung): Dort steht, was dasselbe bedeutet, z. B. VKR = Vierkantrohr. Das gilt bei der Suche im
+  Materialverzeichnis, beim Übernehmen aus Excel und wenn die App zum Text der Werkstatt den Materialpreis sucht. Gross- und Kleinschreibung spielt keine Rolle.
 - **Hell / Dunkel:** Der Schalter unten im Menü, am Handy unter «Mehr». Die Wahl gilt für dieses Gerät.
 - Nach der letzten Station öffnet sich die Lager-Seite. Ohne Angabe bleibt der Auftrag bei den laufenden («Lagerort fehlt»).
 - Zeiterfassung pro Auftrag als Excel: beim Auftrag oder unter «Zeiten» (Admin und Buchhaltung).
