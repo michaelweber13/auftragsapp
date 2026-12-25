@@ -9,6 +9,8 @@ Ich bin kein Programmierer: Änderungen kurz und verständlich erklären.
   HTTP-Server, SQLite, Logins, Rollen, Backups, Excel-Export (xlsx von Hand gebaut).
 - `materialkosten.py` – liest Masse aus dem Materialtext, rechnet Gewicht und sucht den Preis (reine Funktionen, ohne Datenbank);
   Tests: `python -m unittest tests.test_materialkosten`
+- `materialimport.py` – liest Preislisten (.xlsx, .csv), erkennt Spalten und vergleicht mit dem Materialverzeichnis (reine Funktionen, ohne Datenbank);
+  Tests: `python -m unittest tests.test_materialimport`
 - `stoerungen.py` – Störungen merken und in `daten/fehler.log` schreiben (`TROUBLE` in server.py); bewusst nicht in der Datenbank
 - `tests/` – automatische Tests: `python -m unittest tests.test_stoerungen`
 - `static/` – Oberfläche (PWA, kein Build-Schritt)
@@ -68,8 +70,11 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 - Materialkosten (von Michael gewünscht): aus dem Text bei Scheren/Sägen, pro Zeile ein Stück, gespeichert im Auftrag unter `materialkosten` = {station: [{text, art, form, masse, laenge, stueck, kg, preis}]}, nicht für die Werkstatt;
   Bleche nach Gewicht/Fläche/Tafel, Rohre und Stangen anteilig nach Länge (Preis pro Stk/Stange = 6 m, so von Michael hinterlegt). Nie raten: Unklares gibt einen Hinweis statt einer Zahl; `nachkalkulation.material` von Hand geht vor
 - Materialverzeichnis (Menü «Material», `showMaterials`, Tabelle `materials`): bezeichnung, gruppe, lieferant, artikelnr, preis (null = ohne Preis, exkl. MWST), einheit, stand (Tag des Preises), bemerkung;
-  Admin, Büro und Buchhaltung erfassen und ändern, löschen nur Admin/Büro, Werkstatt sieht nichts. Gleiche Bezeichnung nur einmal pro Lieferant. Abgleich mit stürmsfs gewünscht (Shop mit Login), Weg noch offen;
+  Admin, Büro und Buchhaltung erfassen und ändern, löschen nur Admin/Büro, Werkstatt sieht nichts. Gleiche Bezeichnung pro Lieferant nur mit verschiedenen Artikelnummern. Abgleich mit stürmsfs gewünscht (Shop mit Login), Weg noch offen;
   Artikelnummer + Lieferant sind dafür der Schlüssel. Nicht zu verwechseln mit `material` im Auftrag (verwendetes Material bei Scheren/Sägen)
+- Material aus Excel (von Michael gewünscht, `showMaterialImport`, `import_materials`): immer zuerst Vorschau, `pruefzahl` stellt sicher, dass genau das Gezeigte übernommen wird. Neues dazu, Vorhandenes angepasst, nie löschen;
+  Unklare Zeilen auslassen und nennen, nie raten. `/api/materials.xlsx` ist Export und Vorlage zugleich
+- Abkürzungen (von Michael gewünscht): Einstellung `abkuerzungen` = [{kurz, lang}], `expander()` in materialkosten.py schreibt sie vor jedem Vergleich aus (Suche: `expand` in `showMaterials`); gespeichert bleibt immer der eingegebene Text
 - Protokoll sieht nur der Admin; Schalter Hell/Dunkel pro Gerät (`localStorage` «theme»)
 - Aufbau (von Michael am 23.12.2026 anhand von Bildern gewählt): am PC Menü links, am Handy Leiste unten (Aufträge, Scannen, Mehr). Listen Laufend, Ausser Haus,
   Fertig im Lager, Archiv; laufende nach Termin gruppiert, Express zuoberst in der Gruppe; Lasertermin nur im geöffneten Auftrag. Menüpunkte sind Seiten (`page`), nur kurze Eingaben sind Fenster (`dialog`)

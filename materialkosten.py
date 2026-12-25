@@ -8,7 +8,7 @@ import math
 import re
 
 DENSITY = {"Stahl": 7.85, "CNS": 7.9, "Alu": 2.7}   # kg/dm³
-KINDS = [("CNS", r"\bcns\b|inox|edelstahl|chromstahl|\bv[24]a\b|\b1\.4\d{3}\b"), ("Alu", r"\balu|\ben ?aw\b|\baw[- ]?\d{4}\b"), ("Stahl", r"stahl|\bs[23]\d{2}\b")]
+KINDS = [("CNS", r"\bcns\b|inox|edelstahl|chromstahl|\bv[24]a\b|\b1\.4\d{3}\b"), ("Alu", r"\balu|\ben ?aw\b|\baw[- ]?\d{4}\b"), ("Stahl", r"stahl|\bs[23]\d{2}(?:[a-z]\w*)?\b")]
 BAR_LENGTH = 6000   # mm, what a price per "Stk" or "Stange" stands for, unless the entry names another length
 UNKNOWN_SHAPES = r"gitter|loch|riffel|tränen|traenen|\b[tz]-|profil(?!rohr)"
 SHEET = r"blech|tafel|platte"
@@ -16,7 +16,7 @@ SHEET = r"blech|tafel|platte"
 BARS = [("rohr", r"rohr", (2, 3)), ("winkel", r"winkel|\bl ?(?=\d+ ?x)", (2, 3)),
         *((name, rf"\b{name}\b|\b{name}(?=\d)", (1,)) for name in ("ipe", "hea", "heb", "hem", "unp", "upe", "upn", "inp")),
         ("flach", r"flach", (2,)), ("vierkant", r"vierkant", (1, 2)), ("rund", r"rundstahl|rundmaterial|rundeisen|\brund\b|welle|ø", (1,))]
-GRADE = r"\bs[23]\d{2}\b|\b1\.\d{4}\b|\baw[- ]?\d{4}\b"
+GRADE = r"\bs[23]\d{2}(?:[a-z]\w*)?\b|\b1\.\d{4}\b|\baw[- ]?\d{4}\b"
 NUMBER = r"(\d+(?:\.\d+)?)"
 UNIT = r"(?:\s*(mm|cm|m)\b)?"
 SIZE = re.compile(rf"(?<![\d.x]){NUMBER}{UNIT}\s*x\s*{NUMBER}{UNIT}(?:\s*x\s*{NUMBER}{UNIT})?(?![\d.]|\s*x\s*\d)")
@@ -31,6 +31,20 @@ def plain(text):
     text = re.sub(r"\s*[×✕*]\s*", lambda m: m[0].replace(m[0].strip(), "x"), text.lower())
     text = re.sub(r"(?<=\d)['’](?=\d{3})", "", text)
     return re.sub(r"(?<=\d),(?=\d)", ".", text)
+
+
+def expander(short):
+    """Writes out abbreviations: [{"kurz": "VKR", "lang": "Vierkantrohr"}] turns "VKR40x40x3" into "Vierkantrohr 40x40x3".
+    Only whole words count, a number may stand right next to them."""
+    words = {s["kurz"].lower(): s["lang"] for s in short}
+    if not words:
+        return lambda text: text
+    pattern = re.compile(r"(?<![^\W\d_])(" + "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True)) + r")(?![^\W\d_])", re.I)
+
+    def write_out(m):
+        before, after = m.string[:m.start()][-1:], m.string[m.end():][:1]
+        return " " * before.isdigit() + words[m[0].lower()] + " " * after.isdigit()
+    return lambda text: pattern.sub(write_out, text)
 
 
 def shape(text):
@@ -149,18 +163,20 @@ def read_piece(text, kinds):
             "kg": round(thick * width * length * n * DENSITY[art] / 1e6, 3)}
 
 
-def read_pieces(entry):
-    """entry: the material of one station, {"arten", "text"} or plain text of an older order. One piece per line, also after ; or +."""
+def read_pieces(entry, expand=lambda text: text):
+    """entry: the material of one station, {"arten", "text"} or plain text of an older order. One piece per line, also after ; or +.
+    expand: see expander. "text" stays as typed, "voll" is the text with the abbreviations written out."""
     kinds, text = ([], entry) if isinstance(entry, str) else (entry.get("arten") or [], entry.get("text") or "")
-    return [read_piece(line, kinds) for line in re.split(r"[\n;+]", text) if line.strip()]
+    lines = [line.strip() for line in re.split(r"[\n;+]", text) if line.strip()]
+    return [read_piece(expand(line), kinds) | {"text": line} | ({"voll": expand(line)} if expand(line) != line else {}) for line in lines]
 
 
 def cost(piece, item):
     """Price of a piece with one entry of the price list as (how well it fits, CHF), or None if the entry does not fit."""
-    s, bar = plain(item["bezeichnung"]), "laenge" in piece
+    s, bar = plain(item.get("voll", item["bezeichnung"])), "laenge" in piece
     if item["preis"] is None or item["gruppe"] != piece["art"] or shape(s) not in ([piece["form"]] if bar else ["", "blech"]):
         return None
-    mine, theirs = (set(re.sub("[- ]", "", g) for g in re.findall(GRADE, x)) for x in (plain(piece["text"]), s))
+    mine, theirs = (set(re.sub(r"[- ]|(?<=^s\d{3}).*", "", g) for g in re.findall(GRADE, x)) for x in (plain(piece.get("voll", piece["text"])), s))
     if mine and theirs and not mine & theirs:
         return None
     n = piece["stueck"] or 1

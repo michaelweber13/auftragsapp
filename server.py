@@ -11,13 +11,13 @@
   python3 server.py passwort <login>                       neues Einmal-Passwort
   python3 server.py scanner-laden                          Kamera-Scanner (jsQR) herunterladen
 """
-import argparse, csv, datetime, hashlib, hmac, io, ipaddress, json, os, re, secrets, shutil, signal, socket, sqlite3, ssl, sys, tempfile, threading, time, zipfile
+import argparse, base64, csv, datetime, hashlib, hmac, io, ipaddress, json, os, re, secrets, shutil, signal, socket, sqlite3, ssl, sys, tempfile, threading, time, zipfile
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from xml.sax.saxutils import escape
-import materialkosten
+import materialimport, materialkosten
 from stoerungen import Stoerungen
 
 BASE = Path(__file__).resolve().parent
@@ -37,6 +37,7 @@ KEEP_DAYS = 30
 SESSION_HOURS = 12
 ITERATIONS = 600_000
 MAX_BODY = 1_000_000         # bytes per request; the largest allowed offer (200 items of 2000 characters) must fit
+MAX_IMPORT = 7_000_000       # the price list from Excel (5 MB, a third more as text), only for those who may change prices
 MAX_LOGIN = 2_000            # nobody is signed in yet, so only what a name and a password need
 STATIONS = ["lasern", "kanten", "schweissen", "entgraten", "zusammenbauen", "grundieren", "verzinken", "pulvern", "bohren", "gewinde",
             "scheren", "trowalisieren", "walzen", "saegen"]
@@ -207,6 +208,7 @@ def migrate(con):
 # ---------- settings ----------
 WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 SETTINGS = {
+    "abkuerzungen": [{"kurz": "VKR", "lang": "Vierkantrohr"}],   # written out before materials are compared
     # Switched off until the admin has entered the real times. "tage": 0 = Monday; an empty "feierabend" means none on that day.
     "automatik": {"aktiv": False, "weiter": True, "feierabend": ["17:00"] * 5 + ["", ""],
                   "pausen": [{"von": "09:00", "bis": "09:15", "tage": [0, 1, 2, 3, 4]}, {"von": "12:00", "bis": "13:00", "tage": [0, 1, 2, 3, 4]}]},
@@ -818,9 +820,16 @@ def price_list(con):
     return [{"id": r["id"], **json.loads(r["data"])} for r in con.execute("SELECT * FROM materials ORDER BY id")]
 
 
+class CostList(list):
+    """The price list for the material costs. "expand" writes out the abbreviations, which "voll" of every entry already has."""
+    def __init__(self, con):
+        self.expand = materialkosten.expander(get_setting(con, "abkuerzungen"))
+        super().__init__(m | {"voll": self.expand(m["bezeichnung"])} for m in price_list(con))
+
+
 def price_pieces(entry, items):
     """Reads the material text of a station and adds the price of each piece where exactly one entry of the price list fits best."""
-    pieces = materialkosten.read_pieces(entry)
+    pieces = materialkosten.read_pieces(entry, items.expand)
     for p in pieces:
         found = materialkosten.prices(p, items)
         if len(found) == 1:
@@ -879,7 +888,7 @@ def save_calculation(con, user, oid, data, body):
     entry["bemerkung"] = entry["bemerkung"].strip()
     closed = (before or {}).get("abgeschlossen")
     if not closed:
-        costs = choose_prices(data, body.get("materialwahl", []), price_list(con))
+        costs = choose_prices(data, body.get("materialwahl", []), CostList(con))
         if costs:
             data["materialkosten"] = costs
         else:
@@ -904,7 +913,7 @@ def calculations(con):
         c = json.loads(r["data"])
         if c.get("auftrag") and offer_total(c)[0]:
             confirmed[c["auftrag"]] = {"nr": r["nummer"], "netto": offer_total(c)[0]}   # the latest one counts
-    times, items, current = {}, price_list(con), hour_rates(con)
+    times, items, current = {}, CostList(con), hour_rates(con)
     for r in con.execute("SELECT * FROM times WHERE void=0"):
         times.setdefault(r["order_id"], {}).setdefault(r["station"], []).append(r)
     out = []
@@ -1013,14 +1022,16 @@ def clean_material(body):
 
 
 def save_material(con, login, data, mid=None):
-    """Adds an entry to the price list or changes it. The same material may be listed once per supplier."""
-    same = lambda m: (m["bezeichnung"].casefold(), m["lieferant"].casefold())
-    old = None
-    for r in con.execute("SELECT * FROM materials"):
-        other = json.loads(r["data"])
-        if r["id"] == mid:
-            old = other
-        elif same(other) == same(data):
+    """Adds an entry to the price list or changes it. The same material may be listed once per supplier, or once per article number."""
+    expand = materialkosten.expander(get_setting(con, "abkuerzungen"))
+    same = lambda m: (materialimport.name_key(m["bezeichnung"], expand), m["lieferant"].casefold())
+    number = lambda m: m["artikelnr"].casefold()
+    items = {m.pop("id"): m for m in price_list(con)}
+    old = items.pop(mid, None)
+    # A new price must be possible even if a later abbreviation made two entries the same.
+    renamed = not old or (same(old), number(old)) != (same(data), number(data))
+    for other in items.values():
+        if renamed and same(other) == same(data) and (not number(other) or not number(data) or number(other) == number(data)):
             raise Fail(400, "Dieses Material gibt es bei diesem Lieferanten schon.")
     if mid is None:
         mid = con.execute("INSERT INTO materials(data) VALUES(?)", (json.dumps(data, ensure_ascii=False),)).lastrowid
@@ -1033,6 +1044,94 @@ def save_material(con, login, data, mid=None):
         con.execute("UPDATE materials SET data=? WHERE id=?", (json.dumps(old | data, ensure_ascii=False), mid))
         log(con, login, "Material geändert", data["bezeichnung"], diff)
     return mid
+
+
+def clean_abbreviations(items):
+    """[{"kurz", "lang"}]: short words that mean the same as the long one."""
+    if not isinstance(items, list) or len(items) > 200:
+        raise Fail(400, "Zu viele Abkürzungen.")
+    out = []
+    for it in items:
+        short, long = (re.sub(r"\s+", " ", str(it.get(k, ""))).strip() for k in ("kurz", "lang")) if isinstance(it, dict) else ("", "")
+        if not re.fullmatch(r"[^\W_][\w .\-/]{1,19}", short) or not re.search(r"[^\W\d_]", short):
+            raise Fail(400, f"Abkürzung «{short[:30]}»: 2 bis 20 Zeichen, mit mindestens einem Buchstaben.")
+        if not 2 <= len(long) <= 60:
+            raise Fail(400, f"Bitte angeben, was «{short}» bedeutet (höchstens 60 Zeichen).")
+        if short.lower() in {*materialimport.UNIT_NAMES, "mm", "cm"}:
+            raise Fail(400, f"«{short}» ist eine Einheit und kann keine Abkürzung sein.")
+        if materialkosten.expander([{"kurz": short, "lang": ""}])(long) != long:
+            raise Fail(400, f"Die Bedeutung von «{short}» darf die Abkürzung nicht selber enthalten.")
+        if short.lower() in (o["kurz"].lower() for o in out):
+            raise Fail(400, f"«{short}» kommt mehrmals vor.")
+        out.append({"kurz": short, "lang": long})
+    return sorted(out, key=lambda o: o["kurz"].casefold())
+
+
+def import_materials(con, login, body, sheets):
+    """Price list from a file: shows first what would change, "uebernehmen" does it. sheets: see materialimport.read_file."""
+    def whole(value, low, high):
+        if type(value) is not int or not low <= value <= high:
+            raise Fail(400, "Ungültige Auswahl.")
+        return value
+    index = materialimport.choose_sheet(sheets) if body.get("blatt") is None else whole(body["blatt"], 0, len(sheets) - 1)
+    rows = sheets[index][1]
+    heading, columns = materialimport.find_heading(rows)
+    if body.get("kopf") is not None:
+        heading = whole(body["kopf"], 0, 1_048_576)
+        columns = materialimport.find_columns(rows.get(heading, {}))
+    if body.get("spalten") is not None:
+        if not isinstance(body["spalten"], dict) or body["spalten"].keys() - set(materialimport.FIELDS):
+            raise Fail(400, "Ungültige Auswahl.")
+        columns = {k: whole(v, 0, materialimport.MAX_COLUMNS) for k, v in body["spalten"].items() if v is not None}
+    # The defaults for what the file does not say are checked like a material typed by hand.
+    given = clean_material({"bezeichnung": "x", "preis": 1, "gruppe": body.get("gruppe") or "Anderes", "einheit": body.get("einheit") or "kg",
+                            "lieferant": body.get("lieferant", ""), "stand": body.get("stand", "")})
+    data_rows = [rows[r] for r in sorted(rows) if r > heading]
+    out = {"blaetter": [name for name, _ in sheets], "blatt": index, "kopf": heading, "spalten": columns,
+           "titel": [{"spalte": c, "titel": materialimport.text(rows.get(heading, {}).get(c, "")),
+                      "beispiel": next((materialimport.text(r[c]) for r in data_rows if c in r), "")[:40]}
+                     for c in sorted({c for r in rows.values() for c in r})]}
+    missing = [name for k, name in (("bezeichnung", "Bezeichnung"), ("preis", "Preis")) if k not in columns]
+    if missing:
+        out["fehlt"] = "Bitte die Spalte wählen: " + " und ".join(missing) + "."
+    elif "lieferant" not in columns and not given["lieferant"]:
+        out["fehlt"] = "Bitte den Lieferanten angeben, von dem die Preise sind."
+    if "fehlt" in out:
+        if body.get("uebernehmen"):
+            raise Fail(400, out["fehlt"])
+        return out
+    result = materialimport.compare(rows, price_list(con), heading, columns, MATERIAL_GROUPS, given["lieferant"], given["einheit"], given["gruppe"], given["stand"],
+                                    materialkosten.expander(get_setting(con, "abkuerzungen")))
+    # Marks what was shown, so that only this is taken over even if somebody changes the list in between.
+    result["pruefzahl"] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+    if not body.get("uebernehmen"):
+        return out | result
+    if body["uebernehmen"] != result["pruefzahl"]:
+        raise Fail(409, "Das Materialverzeichnis hat sich inzwischen geändert. Bitte die Vorschau nochmals prüfen.")
+    for entry in result["neu"]:
+        con.execute("INSERT INTO materials(data) VALUES(?)", (json.dumps(entry["daten"], ensure_ascii=False),))
+    for entry in result["geaendert"]:
+        con.execute("UPDATE materials SET data=? WHERE id=?", (json.dumps(entry["vorher"] | entry["nachher"], ensure_ascii=False), entry["id"]))
+    if result["neu"] or result["geaendert"]:
+        # One entry for the whole file, with every old and new price.
+        log(con, login, "Material aus Datei übernommen", str(body.get("name", ""))[:200], {
+            "neu": [e["daten"] for e in result["neu"]],
+            "geaendert": [{"bezeichnung": e["vorher"]["bezeichnung"], "lieferant": e["vorher"]["lieferant"],
+                           **{k: {"vorher": e["vorher"].get(k), "nachher": v} for k, v in e["nachher"].items()}} for e in result["geaendert"]]})
+    return {"ok": True, "neu": len(result["neu"]), "geaendert": len(result["geaendert"])}
+
+
+def material_workbook(con):
+    """The price list as Excel. Also the form to fill in: the app reads the same file back."""
+    items = sorted(price_list(con), key=lambda m: (MATERIAL_GROUPS.index(m["gruppe"]), m["bezeichnung"].casefold(), m["lieferant"].casefold()))
+    fields = [("Bezeichnung", "bezeichnung", 38), ("Artikelnummer", "artikelnr", 18), ("Lieferant", "lieferant", 20), ("Gruppe", "gruppe", 20),
+              ("Preis CHF", "preis", 12), ("Einheit", "einheit", 10), ("Bemerkung", "bemerkung", 34)]
+    rows = [[(name, 2) for name, _, _ in fields]] + [[(m[k], 3) for _, k, _ in fields] for m in items]
+    help_rows = [[("So wird die Liste ausgefüllt", 1)], ["Pro Zeile ein Material. Nötig sind Bezeichnung, Lieferant und Preis exkl. MWST, z. B. «Blech S235 3 mm», «stürmsfs», 1.45."],
+                 ["Ist beim Lieferanten eine Artikelnummer bekannt, bitte eintragen: Daran erkennt die App das Material wieder."],
+                 ["Was hier fehlt oder gelöscht wird, bleibt in der App bestehen."], [], [("Mögliche Einheiten", 2)], *[[u] for u in MATERIAL_UNITS],
+                 [], [("Mögliche Gruppen", 2)], *[[g] for g in MATERIAL_GROUPS]]
+    return xlsx([("Material", [w for _, _, w in fields], rows), ("Hinweise", [100], help_rows)])
 
 
 def add_note(data, user, text):
@@ -1383,7 +1482,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, file.read_bytes(), ctype)
             if path == "/api/login" and self.command == "POST":
                 return self.login(self.body(MAX_LOGIN))
-            body = self.body() if self.command in ("POST", "PUT", "PATCH", "DELETE") else {}
+            importing = path == "/api/materials/import" and self.command == "POST" and self.may_import()
+            body = self.body(MAX_IMPORT if importing else MAX_BODY) if self.command in ("POST", "PUT", "PATCH", "DELETE") else {}
+            if importing:
+                # Reading a large file takes a moment and must not hold the lock.
+                try:
+                    body["blaetter"] = materialimport.read_file(str(body.get("name", "")), base64.b64decode(str(body.pop("datei", "")), validate=True))
+                except ValueError as e:
+                    raise Fail(400, "Die Datei ist unvollständig angekommen." if type(e) is not ValueError else str(e))
             with LOCK, database() as con:
                 result = self.api(con, self.user(con), path, body)
             self.send(*result)
@@ -1394,6 +1500,10 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             TROUBLE.report("fehler", "Eine Aktion in der App ist fehlgeschlagen.", e, f"{self.command} {'/'.join(urlsplit(self.path).path.split('/')[:3])[:60]}")
             self.send(500, {"error": "Serverfehler."})
+
+    def may_import(self):
+        with LOCK, database() as con:
+            return self.user(con)["role"] in ("admin", "buero", "buchhaltung")
 
     do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = handle_request
 
@@ -1524,7 +1634,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     material.pop(station, None)
                 costs = data.setdefault("materialkosten", {})
-                pieces = costs[station] = price_pieces(entry, price_list(con))
+                pieces = costs[station] = price_pieces(entry, CostList(con))
                 if not pieces:
                     costs.pop(station)
                 save_order(con, oid, data)
@@ -1796,11 +1906,30 @@ class Handler(BaseHTTPRequestHandler):
                 save_customer(con, login, data["kunde"], data["adresse"] or None, data["kontakt"])
             return 200, {"ok": True, "id": cid, "nr": nr}
 
-        m = re.fullmatch(r"/api/materials(?:/(\d+))?", path)
+        if path == "/api/abkuerzungen" and method in ("GET", "PUT"):
+            if user["role"] not in ("admin", "buero", "buchhaltung"):
+                raise Fail(403, "Abkürzungen sehen nur Büro, Buchhaltung und Admin.")
+            before = get_setting(con, "abkuerzungen")
+            if method == "GET":
+                return 200, before
+            value = clean_abbreviations(body.get("abkuerzungen"))
+            if value != before:
+                set_setting(con, "abkuerzungen", value)
+                log(con, login, "Abkürzungen geändert", "Material", {"vorher": before, "nachher": value})
+            return 200, {"ok": True}
+
+        m = re.fullmatch(r"/api/materials(?:/(\d+)|/import|\.xlsx)?", path)
         if m:
             # Price list: office and accounting keep it, only the office deletes.
             if user["role"] not in ("admin", "buero", "buchhaltung"):
                 raise Fail(403, "Materialpreise sehen nur Büro, Buchhaltung und Admin.")
+            if path.endswith("/import") and method == "POST":
+                return 200, import_materials(con, login, body, body["blaetter"])
+            if path.endswith(".xlsx") and method == "GET":
+                return (200, material_workbook(con), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        [("Content-Disposition", 'attachment; filename="Material.xlsx"')])
+            if path != "/api/materials" and not m.group(1):
+                raise Fail(404, "Unbekannte Adresse.")
             mid = int(m.group(1)) if m.group(1) else None
             if method == "GET" and mid is None:
                 return 200, sorted(price_list(con), key=lambda r: (MATERIAL_GROUPS.index(r["gruppe"]), r["bezeichnung"].casefold(), r["lieferant"].casefold()))

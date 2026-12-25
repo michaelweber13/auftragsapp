@@ -361,19 +361,26 @@
   // Prices per kg may have more than two decimals.
   const priceText = n => n == null ? "" : n.toLocaleString("de-CH",{minimumFractionDigits:2,maximumFractionDigits:4});
   async function showMaterials(){
-    let rows = await api("GET","/api/materials");
+    let rows = await api("GET","/api/materials"), short = await api("GET","/api/abkuerzungen");
+    // Writes out abbreviations like the server (expander in materialkosten.py), so «VKR» also finds «Vierkantrohr».
+    const expand = text => short.reduce((t,s) => t.replace(new RegExp(`(?<!\\p{L})${s.kurz.replace(/[.\-/]/g,"\\$&")}(?!\\p{L})`,"giu"), () => ` ${s.lang} `), text);
     const search = el("input",{type:"search",className:"grow",placeholder:"Material, Artikelnummer oder Lieferant suchen",ariaLabel:"Material suchen",autocomplete:"off"});
     const group = select("Materialgruppe", [["","Alle Gruppen"], ...MATERIAL_GROUPS.map(g => [g,g])], "", () => draw());
     const box = el("div",{className:"card flat"});
     const load = async () => { rows = await api("GET","/api/materials"); draw(); };
     function draw(){
-      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
-      const found = rows.filter(m => (!group.value || m.gruppe === group.value) && words.every(w => [m.bezeichnung, m.artikelnr, m.lieferant, m.gruppe, m.bemerkung].join(" ").toLowerCase().includes(w)));
-      box.replaceChildren(found.length ? table(["Material","Preis CHF","Preis vom","Lieferant","Artikelnummer","Gruppe"], found.map(m => {
+      const wanted = [search.value, expand(search.value)].map(t => t.toLowerCase().split(/\s+/).filter(Boolean));
+      const found = rows.filter(m => {
+        if (group.value && m.gruppe !== group.value) return false;
+        const text = [m.bezeichnung, expand(m.bezeichnung), m.artikelnr, m.lieferant, m.gruppe, m.bemerkung].join(" ").toLowerCase();
+        return wanted.some(words => words.every(w => text.includes(w)));
+      });
+      box.replaceChildren(found.length ? table(["Material","Preis CHF","Preis vom","Lieferant","Artikelnummer","Gruppe"], found.slice(0,500).map(m => {
         const open = {className:"click",tabIndex:0,onclick:() => edit(m),onkeydown:e => { if (e.key === "Enter") edit(m); }};
         return el("tr",open, el("td",{}, el("b",{textContent:m.bezeichnung}), m.bemerkung && el("div",{className:"muted",textContent:m.bemerkung})),
           cell(m.preis == null ? "ohne Preis" : `${priceText(m.preis)} / ${m.einheit}`, "price"), cell(fmtDate(m.stand)), cell(m.lieferant), cell(m.artikelnr), cell(m.gruppe));
-      })) : el("p",{className:"muted",textContent:rows.length ? "Kein Material passt zur Suche." : "Noch kein Material erfasst."}));
+      })) : el("p",{className:"muted",textContent:rows.length ? "Kein Material passt zur Suche." : "Noch kein Material erfasst."}),
+        found.length > 500 ? el("p",{className:"muted",textContent:`${found.length - 500} weitere, bitte suchen.`}) : "");
     }
     function edit(m){
       const text = (key, props) => el("input",{value:m?.[key] || "",autocomplete:"off",...props});
@@ -403,10 +410,122 @@
       };
       const d = dialog(m ? "Material ändern" : "Neues Material", true, f);
     }
+    function editShort(){
+      const list = el("div",{className:"stack"});
+      const add = s => {
+        const kurz = el("input",{maxLength:20,value:s?.kurz || "",placeholder:"z. B. VKR",ariaLabel:"Abkürzung",autocomplete:"off"}), lang = el("input",{maxLength:60,value:s?.lang || "",placeholder:"z. B. Vierkantrohr",ariaLabel:"Bedeutung",autocomplete:"off"});
+        const row = el("div",{className:"short"}, kurz, el("span",{textContent:"="}), lang, el("button",{type:"button",textContent:"✕",title:"Abkürzung entfernen",ariaLabel:"Abkürzung entfernen",onclick:() => row.remove()}));
+        row.read = () => ({kurz:kurz.value.trim(),lang:lang.value.trim()});
+        list.append(row);
+        return kurz;
+      };
+      short.forEach(add); add();
+      const error = el("div",{className:"late",role:"alert"});
+      const f = el("form",{className:"stack"}, el("div",{className:"muted",textContent:"Beides gilt überall als dasselbe Material: bei der Suche, beim Übernehmen aus Excel und beim Rechnen der Materialkosten."}), list, error,
+        el("div",{className:"row"}, el("button",{type:"button",textContent:"+ Abkürzung",onclick:() => add().focus()}), el("button",{className:"primary",textContent:"Speichern"})));
+      f.onsubmit = async e => {
+        e.preventDefault(); error.textContent = "";
+        try {
+          await api("PUT","/api/abkuerzungen",{abkuerzungen:[...list.children].map(r => r.read()).filter(s => s.kurz || s.lang)});
+          short = await api("GET","/api/abkuerzungen"); d.close(); say("Abkürzungen gespeichert"); draw();
+        } catch (x) { error.textContent = x.message; }
+      };
+      const d = dialog("Abkürzungen", true, f);
+    }
     search.oninput = draw;
-    page("material", "", el("div",{className:"row"}, el("h1",{className:"grow",textContent:"Material"}), el("button",{type:"button",className:"primary",onclick:() => edit(null)}, icon("plus"), "Neues Material")),
+    page("material", "", el("div",{className:"row"}, el("h1",{className:"grow",textContent:"Material"}), el("button",{type:"button",textContent:"Abkürzungen",onclick:editShort}), el("button",{type:"button",textContent:"Aus Excel übernehmen",onclick:() => { if (leave()) showMaterialImport(rows); }}), el("button",{type:"button",className:"primary",onclick:() => edit(null)}, icon("plus"), "Neues Material")),
       el("div",{className:"row"}, search, group), box);
     draw(); d_focus(search);
+  }
+
+  // Price list from an Excel file: the server reads it and tells what would change, nothing is saved before «Übernehmen».
+  function showMaterialImport(rows){
+    const FIELDS = [["bezeichnung","Bezeichnung"],["zusatz","Abmessung (wird angehängt)"],["artikelnr","Artikelnummer"],["preis","Preis"],["menge","Preis gilt für Menge"],["einheit","Einheit"],["gruppe","Gruppe"],["lieferant","Lieferant"],["bemerkung","Bemerkung"]];
+    const MOST = 200;   // rows shown per table
+    const suppliers = [...new Set(rows.map(r => r.lieferant).filter(Boolean))];
+    let file = null, choice = {}, asked = 0, shownFor = "", timer = null;
+    const input = el("input",{type:"file",accept:".xlsx,.csv",ariaLabel:"Excel-Datei"});
+    const lieferant = el("input",{maxLength:100,value:suppliers.length === 1 ? suppliers[0] : "",autocomplete:"off",placeholder:"z. B. stürmsfs"}), stand = el("input",{type:"date",value:today()});
+    lieferant.setAttribute("list","import-lieferanten");
+    const error = el("div",{className:"late",role:"alert"}), box = el("div",{className:"stackwide"});
+    // "take" is the mark of the preview that is being taken over.
+    async function ask(take){
+      if (!file) return;
+      const turn = ++asked;
+      error.textContent = "";
+      if (!take) {
+        shownFor = lieferant.value + stand.value;
+        if (!box.firstChild) box.append(el("p",{className:"muted",textContent:"Datei wird gelesen …"}));
+        for (const b of box.querySelectorAll("button.primary")) b.disabled = true;   // an old preview cannot be taken over
+      }
+      try {
+        const r = await api("POST","/api/materials/import",{...file, ...choice, lieferant:lieferant.value, stand:stand.value, uebernehmen:take});
+        if (turn !== asked) return;
+        if (!take) return draw(r);
+        await showMaterials();
+        say(`Übernommen: ${r.neu} neu, ${r.geaendert} geändert`);
+      } catch (x) {
+        if (turn !== asked) return;
+        if (take && x.status === 409) await ask();
+        else if (!take) box.replaceChildren();
+        error.textContent = x.message;
+      }
+    }
+    const price = (n, unit) => n == null ? "ohne Preis" : `${priceText(n)} / ${unit}`;
+    const part = (title, list, head, line, open) => list.length > 0 && el("details",{className:"card",open}, el("summary",{}, `${title}: ${list.length}`, icon("down")),
+      table(head, list.slice(0, MOST).map(line)), list.length > MOST && el("p",{className:"muted",textContent:`und ${list.length - MOST} weitere`}));
+    function draw(r){
+      // Which column is what. Opened by itself as long as something is missing.
+      const again = change => { choice = {blatt:r.blatt, kopf:r.kopf, spalten:r.spalten, einheit:choice.einheit, gruppe:choice.gruppe, ...change}; ask(); };
+      const name = t => (t.titel || `Spalte ${t.spalte + 1}`) + (t.beispiel ? ` (z. B. ${t.beispiel})` : "");
+      const kopf = el("input",{type:"number",min:0,value:r.kopf,onchange:() => again({kopf:Math.max(0, Math.round(Number(kopf.value) || 0)),spalten:null})});
+      const columns = el("details",{className:"card",open:!!r.fehlt}, el("summary",{}, "Spalten der Datei", icon("down")),
+        el("div",{className:"grid"},
+          r.blaetter.length > 1 && el("label",{},"Tabellenblatt",select("Tabellenblatt", r.blaetter.map((b,i) => [String(i),b]), String(r.blatt), e => again({blatt:Number(e.target.value),kopf:null,spalten:null}))),
+          el("label",{},"Überschriften in Zeile",kopf),
+          ...FIELDS.map(([k,label]) => el("label",{},label,select(label, [["","nicht vorhanden"], ...r.titel.map(t => [String(t.spalte),name(t)])], String(r.spalten[k] ?? ""),
+            e => again({spalten:{...r.spalten,[k]:e.target.value === "" ? null : Number(e.target.value)}})))),
+          el("label",{},"Einheit, wenn keine dabeisteht",select("Einheit, wenn keine dabeisteht", MATERIAL_UNITS.map(u => [u,u]), choice.einheit || "kg", e => again({einheit:e.target.value}))),
+          el("label",{},"Gruppe, wenn sie nicht erkennbar ist",select("Gruppe, wenn sie nicht erkennbar ist", MATERIAL_GROUPS.map(g => [g,g]), choice.gruppe || "Anderes", e => again({gruppe:e.target.value})))));
+      if (r.fehlt) return box.replaceChildren(el("div",{className:"late",role:"alert",textContent:r.fehlt}), columns);
+      const count = r.neu.length + r.geaendert.length;
+      const take = el("button",{type:"button",className:"primary",disabled:!count,textContent:count ? `${count} Einträge übernehmen` : "Nichts zu übernehmen",onclick:async () => { take.disabled = true; await ask(r.pruefzahl); take.disabled = false; }});
+      const check = r.geaendert.filter(g => g.achtung), LABEL = {gruppe:"Gruppe",bemerkung:"Bemerkung",artikelnr:"Artikelnummer"};
+      box.replaceChildren(...[
+        el("div",{className:"card"}, el("h2",{textContent:"Vorschau"}),
+          el("div",{textContent:`${r.neu.length} neu, ${r.geaendert.length} geändert, ${r.gleich} unverändert, ${r.ausgelassen.length} ausgelassen. Gespeichert ist noch nichts.`}),
+          ...r.hinweise.map(h => el("div",{className:"late",textContent:h})),
+          check.length > 0 && el("div",{className:"late",textContent:check.length === 1 ? "Bei 1 Material weicht der Preis stark ab oder die Einheit ist anders. Es steht unten zuoberst." : `Bei ${check.length} Materialien weicht der Preis stark ab oder die Einheit ist anders. Sie stehen unten zuoberst.`}),
+          el("div",{className:"row"}, take)),
+        columns,
+        part("Geändert", [...check, ...r.geaendert.filter(g => !g.achtung)], ["Material","Bisher CHF","Neu CHF","Lieferant","Artikelnummer"], g => el("tr",{},
+          el("td",{}, el("b",{textContent:g.vorher.bezeichnung}), g.achtung && el("div",{className:"late",textContent:g.achtung}),
+            ...Object.keys(LABEL).filter(k => k in g.nachher).map(k => el("div",{className:"muted",textContent:`${LABEL[k]}: ${g.vorher[k] || "leer"} → ${g.nachher[k]}`}))),
+          cell(price(g.vorher.preis, g.vorher.einheit),"price"), cell("preis" in g.nachher ? price(g.nachher.preis, g.nachher.einheit) : "gleich","price"), cell(g.vorher.lieferant), cell(g.nachher.artikelnr || g.vorher.artikelnr)), true),
+        part("Neu", r.neu, ["Material","Preis CHF","Gruppe","Lieferant","Artikelnummer"], n => el("tr",{},
+          el("td",{}, el("b",{textContent:n.daten.bezeichnung}), n.daten.bemerkung && el("div",{className:"muted",textContent:n.daten.bemerkung})),
+          cell(price(n.daten.preis, n.daten.einheit),"price"), cell(n.daten.gruppe), cell(n.daten.lieferant), cell(n.daten.artikelnr)), true),
+        part("Ausgelassen", r.ausgelassen, ["Inhalt","Grund","Zeile"], a => el("tr",{}, cell(a.text || "–"), cell(a.grund), cell(String(a.zeile))), !count)].filter(Boolean));
+    }
+    input.onchange = () => {
+      const f = input.files[0];
+      if (!f) return;
+      file = null; choice = {}; box.replaceChildren(); error.textContent = "";
+      if (f.size > 5e6) { error.textContent = "Die Datei ist zu gross, höchstens 5 MB."; return; }
+      const reader = new FileReader();
+      reader.onload = () => { file = {name:f.name, datei:reader.result.slice(reader.result.indexOf(",") + 1)}; ask(); };
+      reader.onerror = () => { error.textContent = "Die Datei lässt sich nicht öffnen. Ist sie noch in Excel offen?"; };
+      reader.readAsDataURL(f);
+    };
+    // While typing, not when leaving the field: that would replace the button somebody is just clicking.
+    lieferant.oninput = stand.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { if (lieferant.value + stand.value !== shownFor) ask(); }, 300); };
+    page("material", "", el("div",{className:"row"}, el("h1",{className:"grow",textContent:"Material aus Excel"}), el("button",{type:"button",textContent:"Zurück",onclick:showMaterials})),
+      el("div",{className:"card"},
+        el("div",{textContent:"Vorhandenes Material bekommt den neuen Preis, neues kommt dazu. Was in der Datei fehlt, bleibt unverändert."}),
+        el("div",{className:"grid"}, el("label",{},"Excel-Datei (.xlsx) oder CSV",input), el("label",{},"Lieferant",lieferant), el("label",{},"Preise vom",stand)),
+        el("datalist",{id:"import-lieferanten"}, ...suppliers.map(value => el("option",{value}))), error,
+        el("div",{className:"row"}, el("a",{className:"btn",href:"/api/materials.xlsx",textContent:rows.length ? "Jetzige Liste als Excel herunterladen" : "Leere Vorlage herunterladen"}),
+          el("span",{className:"muted",textContent:rows.length ? "Dient auch als Vorlage: ändern, ergänzen und hier wieder hochladen." : "In Excel ausfüllen und hier hochladen."}))), box);
   }
 
   async function delivered(o, yes){
@@ -1091,7 +1210,7 @@
       el("a",{className:"btn",href:"/api/log.csv",textContent:"Ganzes Protokoll als CSV herunterladen"}),
       el("div",{className:"card flat"}, ...rows.map(r => el("div",{className:"entry"},
         el("div",{textContent:`${new Date(r.ts).toLocaleString("de-CH")} · ${r.login} · ${r.action} ${r.target}`}),
-        r.detail !== "{}" && el("div",{className:"muted",textContent:r.detail})))));
+        r.detail !== "{}" && el("div",{className:"muted",textContent:r.detail.length > 3000 ? r.detail.slice(0,3000) + " … (alles steht in der CSV-Datei)" : r.detail})))));
   }
 
   async function showDeleted(){
