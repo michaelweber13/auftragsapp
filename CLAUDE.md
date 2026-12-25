@@ -20,6 +20,7 @@ Ich bin kein Programmierer: Änderungen kurz und verständlich erklären.
   - `qr.js` – QR-Codes erzeugen; `jsQR.js` – QR-Codes lesen (fremde Bibliothek, nicht ändern; wird mit `scanner-laden` geholt)
 - `daten/` – `auftraege.db` (SQLite) und `backups/`. **Echte Daten: nie löschen, nie überschreiben, nicht ins Git.**
   Pfad lässt sich mit der Umgebungsvariable `AUFTRAG_DATEN` ändern – für Experimente einen eigenen Datenordner nehmen.
+- Keine Versionsnummer nachführen: Der Server vergleicht beim Laden seine Programmdateien mit dem Stand beim Start (`program`, `RUNNING`) und meldet `veraltet`.
 - `ANLEITUNG.md` – Anleitung für Benutzer. Bei Änderungen am Verhalten mit nachführen.
 - `tests/` – automatische Tests: Nummern, Rechte und Anmeldung, Login-Sperre, Zeiten, Backups (`helpers.py` startet dafür einen echten Server)
 - `Caddyfile` – Beispiel für HTTPS mit Caddy.

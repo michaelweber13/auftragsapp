@@ -1,5 +1,4 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-25.12";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -1337,7 +1336,7 @@ const VERSION = "2026-12-25.12";   // same value as in server.py
     try {
       me = await api("GET","/api/me");
       // An old server process still running with the new files gives strange errors.
-      if (me.version !== VERSION) { const m = document.getElementById("msg"); m.textContent = "Achtung: Der Server läuft noch mit einer alten Version. Bitte das Server-Fenster schliessen und «Test starten» neu öffnen."; m.hidden = false; m.style.background = "var(--late)"; }
+      if (me.veraltet !== false) { const m = document.getElementById("msg"); m.textContent = "Achtung: Der Server läuft noch mit einer alten Version. Bitte das Server-Fenster schliessen und «Test starten» neu öffnen."; m.hidden = false; m.style.background = "var(--late)"; }
     }
     catch (x) {
       if (x.status !== 401) { setTimeout(boot, 5000); return; }
