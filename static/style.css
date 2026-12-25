@@ -234,6 +234,7 @@ details.card>.pair:first-of-type{margin-top:12px!important}
 .nachkalkulation .card>.pair{margin-top:-12px!important}.nachkalkulation .card>h2+.pair{margin-top:0!important}
 .similar ul{margin:0;padding-left:18px}
 .work th:nth-child(n+2){text-align:right}
+.piece{display:flex;justify-content:space-between;gap:12px}.piece select{margin-top:6px;max-width:100%}
 .planned{max-width:380px}
 .timecols>form .row button{padding-inline:11px}
 .facts{display:flex;flex-wrap:wrap;gap:6px 24px}

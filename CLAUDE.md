@@ -7,6 +7,8 @@ Ich bin kein Programmierer: Änderungen kurz und verständlich erklären.
 ## Aufbau
 - `server.py` – der ganze Server, **nur Python-Standardbibliothek** (Python 3.10+), keine Pakete installieren.
   HTTP-Server, SQLite, Logins, Rollen, Backups, Excel-Export (xlsx von Hand gebaut).
+- `materialkosten.py` – liest Masse aus dem Materialtext, rechnet Gewicht und sucht den Preis (reine Funktionen, ohne Datenbank);
+  Tests: `python -m unittest tests.test_materialkosten`
 - `static/` – Oberfläche (PWA, kein Build-Schritt)
   - `index.html`, `style.css`, `manifest.webmanifest`, Icons
   - `app.js` – Rahmen (`go`, `page`, `leave`), Auftragslisten (`drawResults`), Formular, geöffneter Auftrag, Scannen, Etikett
@@ -50,6 +52,8 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
   Von Hand Eingetragenes im Auftrag unter `nachkalkulation` = {betrag, stunden, material, fremd, bemerkung, abgeschlossen}, null = nicht eingetragen (bei betrag/stunden: aus der Offerte);
   geplante Stunden in der Offerte `stunden` (nie drucken), sonst Summe der Positionen mit Einheit Std/h. Gilt eine Offerte für mehrere Aufträge, wird kein Betrag vorgegeben.
   Kosten pro Stunde in den Einstellungen `ansaetze` = {allgemein, stationen}; «Abschliessen» friert sie im Auftrag ein. Die Werkstatt bekommt nichts davon (`visible_order`)
+- Materialkosten (von Michael gewünscht): aus dem Text bei Scheren/Sägen, pro Zeile ein Stück, gespeichert im Auftrag unter `materialkosten` = {station: [{text, art, form, masse, laenge, stueck, kg, preis}]}, nicht für die Werkstatt;
+  Bleche nach Gewicht/Fläche/Tafel, Rohre und Stangen anteilig nach Länge (Preis pro Stk/Stange = 6 m, so von Michael hinterlegt). Nie raten: Unklares gibt einen Hinweis statt einer Zahl; `nachkalkulation.material` von Hand geht vor
 - Materialverzeichnis (Menü «Material», `showMaterials`, Tabelle `materials`): bezeichnung, gruppe, lieferant, artikelnr, preis (null = ohne Preis, exkl. MWST), einheit, stand (Tag des Preises), bemerkung;
   Admin/Büro schreiben, Buchhaltung liest, Werkstatt sieht nichts. Gleiche Bezeichnung nur einmal pro Lieferant. Abgleich mit stürmsfs gewünscht (Shop mit Login), Weg noch offen;
   Artikelnummer + Lieferant sind dafür der Schlüssel. Nicht zu verwechseln mit `material` im Auftrag (verwendetes Material bei Scheren/Sägen)
