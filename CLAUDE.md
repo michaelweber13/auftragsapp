@@ -7,6 +7,8 @@ Ich bin kein Programmierer: Änderungen kurz und verständlich erklären.
 ## Aufbau
 - `server.py` – der ganze Server, **nur Python-Standardbibliothek** (Python 3.10+), keine Pakete installieren.
   HTTP-Server, SQLite, Logins, Rollen, Backups, Excel-Export (xlsx von Hand gebaut).
+- `stoerungen.py` – Störungen merken und in `daten/fehler.log` schreiben (`TROUBLE` in server.py); bewusst nicht in der Datenbank
+- `tests/` – automatische Tests: `python -m unittest tests.test_stoerungen`
 - `static/` – Oberfläche (PWA, kein Build-Schritt)
   - `index.html`, `style.css`, `manifest.webmanifest`, Icons
   - `app.js` – Rahmen (`go`, `page`, `leave`), Auftragslisten (`drawResults`), Formular, geöffneter Auftrag, Scannen, Etikett
@@ -78,6 +80,8 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 - Nach der letzten Station: Lagerort (Halle 1, Halle 2, Kleinteile H1, Kleinteile H2, Draussen),
   Verpackung (Paletten, Palette klein, Verschlag, Schachtel, Lose, Auf Holz), Anzahl;
   bei Verschlag und Auf Holz zusätzlich Masse in m
+- Störungen (nur Admin, `showTrouble`): Fehler im Server nie nur ausgeben, sondern mit `TROUBLE.report(art, text, fehler)` melden. `LASTING` (Backup, Kopie, Automatik) bleibt,
+  bis `TROUBLE.works(art)` kommt; der Rest lässt sich als erledigt markieren. `daten/laeuft.txt` liegt nur, solange der Server läuft (erkennt Abstürze)
 - Jede Anmeldung und Änderung kommt ins Protokoll; Sicherheit (Passwort-Hashing, Sperre nach Fehlversuchen, Sessions 12 h) nicht abschwächen
 
 ## Andere Versionen (getrennte Daten, nicht in diesem Ordner)
