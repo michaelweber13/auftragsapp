@@ -58,7 +58,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-23.8"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-25.3"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
@@ -196,6 +196,7 @@ SETTINGS = {
     "automatik": {"aktiv": False, "weiter": True, "feierabend": ["17:00"] * 5 + ["", ""],
                   "pausen": [{"von": "09:00", "bis": "09:15", "tage": [0, 1, 2, 3, 4]}, {"von": "12:00", "bis": "13:00", "tage": [0, 1, 2, 3, 4]}]},
     "etikett": {"breite": 62, "hoehe": 100},   # label size in mm
+    "ansaetze": {"allgemein": None, "stationen": {}},   # cost of one hour in CHF for the recalculation; a station without its own uses the general one
     "automatik_stand": None,                   # breaks and closing times up to this moment are done
 }
 
@@ -576,6 +577,7 @@ def visible_order(user, data):
     if user["role"] != "werkstatt":
         return data
     data.pop("transport", None)
+    data.pop("nachkalkulation", None)
     for station, (trip, planned, _) in OUTSIDE.items():
         if allowed_stations(user) is not None and station not in allowed_stations(user):
             data.pop(planned, None)
@@ -605,6 +607,21 @@ OFFER_STATUS = ["offen", "angenommen", "abgelehnt"]
 OFFER_DEFAULTS = {"art": "positionen", "freitext": "", "gesamtpreis": None, "inkl_mwst": False}
 
 
+def number(v, low=0.0, high=1e9, message="Menge und Preis müssen Zahlen sein."):
+    try:
+        v = float(re.sub(r"['’\s]", "", str(v)).replace(",", ".") or 0)
+    except ValueError:
+        raise Fail(400, message)
+    if not (low <= v <= high):
+        raise Fail(400, "Eine Zahl ist ausserhalb des erlaubten Bereichs.")
+    return round(v, 4)
+
+
+def optional(v, low=0.0, high=1e9, message="Menge und Preis müssen Zahlen sein."):
+    """Left empty is not the same as 0: an item without quantity has a fixed price, without price it is only text."""
+    return None if v is None or not str(v).strip() else number(v, low, high, message)
+
+
 def clean_document(body, texts, dates):
     """What offers and order confirmations have in common: customer, items or one text with a total price, VAT.
     texts: further text fields with their longest length; dates: further dates."""
@@ -613,17 +630,6 @@ def clean_document(body, texts, dates):
         if not isinstance(v, str) or len(v) > limit:
             raise Fail(400, "Ein Feld ist ungültig oder zu lang.")
         return v.strip()
-    def number(v, low=0.0, high=1e9):
-        try:
-            v = float(re.sub(r"['’\s]", "", str(v)).replace(",", ".") or 0)
-        except ValueError:
-            raise Fail(400, "Menge und Preis müssen Zahlen sein.")
-        if not (low <= v <= high):
-            raise Fail(400, "Eine Zahl ist ausserhalb des erlaubten Bereichs.")
-        return round(v, 4)
-    def optional(v, low=0.0):
-        """Left empty is not the same as 0: an item without quantity has a fixed price, without price it is only text."""
-        return None if v is None or not str(v).strip() else number(v, low)
     out = {k: text(k, n) for k, n in (("kunde", 300), ("adresse", 300), ("kontakt", 300), ("betreff", 300), ("einleitung", 3000),
                                        ("schluss", 3000), ("freitext", 10000), ("datum", 10), *texts, *((d, 10) for d in dates))}
     if not out["kunde"]:
@@ -652,11 +658,15 @@ def clean_document(body, texts, dates):
     return out
 
 
+HOURS_WRONG = "Geplante Stunden bitte als Zahl eingeben, z. B. 12.5."
+
+
 def clean_offer(body):
     out = clean_document(body, [("auftrag", 20)], ["gueltig"])
     if body.get("status", "offen") not in OFFER_STATUS:
         raise Fail(400, "Ungültiger Status.")
     out["status"] = body.get("status", "offen")
+    out["stunden"] = optional(body.get("stunden"), 0, 99999, HOURS_WRONG)   # planned working hours, never printed
     return out
 
 
@@ -711,6 +721,81 @@ def offer_total(o):
         net = sum((1 if p["menge"] is None else p["menge"]) * (p["preis"] or 0) for p in o["positionen"]) * (1 - o["rabatt"] / 100)
     vat = net * o["mwst"] / 100
     return round(net, 2), round(vat, 2), round(round((net + vat) * 20) / 20, 2)
+
+
+# ---------- recalculation: hours used and costs against the offer ----------
+HOUR_UNITS = ["h", "std", "std.", "stunde", "stunden"]
+CALC_FIELDS = {"betrag": "Offertbetrag", "material": "Material", "fremd": "Fremdarbeiten"}
+
+
+def clean_rates(body):
+    """Cost of one hour in CHF, in general and for single stations."""
+    wrong = "Stundenansätze bitte als Zahl eingeben, z. B. 95."
+    stations = body.get("stationen", {})
+    if not isinstance(stations, dict) or any(k not in STATIONS or k in OUTSIDE for k in stations):
+        raise Fail(400, "Unbekannte Station.")
+    own = {k: optional(stations.get(k), 0, 10000, wrong) for k in STATIONS}
+    return {"allgemein": optional(body.get("allgemein"), 0, 10000, wrong), "stationen": {k: v for k, v in own.items() if v is not None}}
+
+
+def save_calculation(con, user, oid, data, body):
+    """What is typed by hand for one order. An empty amount or empty hours mean: as in the offer.
+    Closing keeps the hourly rates of that day, so later changes of the rates leave the result alone."""
+    if not finished(data):
+        raise Fail(400, "Die Nachkalkulation gibt es erst, wenn der Auftrag fertig ist und einen Lagerort hat.")
+    before = data.get("nachkalkulation")
+    entry = {k: optional(body.get(k), 0, 1e9, f"{name}: Bitte eine Zahl eingeben.") for k, name in CALC_FIELDS.items()}
+    entry["stunden"] = optional(body.get("stunden"), 0, 99999, HOURS_WRONG)
+    entry["bemerkung"] = body.get("bemerkung", "")
+    if not isinstance(entry["bemerkung"], str) or len(entry["bemerkung"]) > 1000:
+        raise Fail(400, "Bemerkung: höchstens 1000 Zeichen.")
+    entry["bemerkung"] = entry["bemerkung"].strip()
+    closed = (before or {}).get("abgeschlossen")
+    if body.get("abgeschlossen"):
+        entry["abgeschlossen"] = closed or {"zeit": time.time(), "wer": user["name"], "ansaetze": get_setting(con, "ansaetze")}
+    data["nachkalkulation"] = entry
+    save_order(con, oid, data)
+    now = entry.get("abgeschlossen")
+    log(con, user["login"], "Nachkalkulation " + ("abgeschlossen" if now and not closed else "wieder geöffnet" if closed and not now else "gespeichert"),
+        data["nr"], {"vorher": before, "nachher": entry})
+
+
+def calculations(con):
+    """All finished orders with the hours used per station and the offer they belong to. No names: only accounting and the admin see who worked."""
+    orders = {r["id"]: json.loads(r["data"]) for r in con.execute("SELECT id,data FROM orders WHERE deleted=0")}
+    offers = {r["nummer"]: OFFER_DEFAULTS | json.loads(r["data"]) for r in con.execute("SELECT nummer,data FROM offers ORDER BY nr")}
+    ordered = {o["auftrag"]: nr for nr, o in offers.items() if o.get("auftrag")}   # order number -> offer it was made from
+    offer_of = {oid: o["offerte"] if o.get("offerte") in offers else ordered.get(o["nr"]) for oid, o in orders.items()}
+    confirmed = {}
+    for r in con.execute("SELECT nummer,data FROM confirmations ORDER BY id"):
+        c = json.loads(r["data"])
+        if c.get("auftrag") and offer_total(c)[0]:
+            confirmed[c["auftrag"]] = {"nr": r["nummer"], "netto": offer_total(c)[0]}   # the latest one counts
+    times = {}
+    for r in con.execute("SELECT * FROM times WHERE void=0"):
+        times.setdefault(r["order_id"], {}).setdefault(r["station"], []).append(r)
+    out = []
+    for oid, o in orders.items():
+        if not finished(o):
+            continue
+        offer, own = None, times.get(oid, {})
+        if offer_of[oid]:
+            nr = offer_of[oid]
+            x = offers[nr]
+            planned = x.get("stunden")
+            if planned is None and x["art"] == "positionen":
+                planned = sum(p["menge"] or 0 for p in x["positionen"] if p["einheit"].lower() in HOUR_UNITS) or None
+            offer = {"nr": nr, "netto": offer_total(x)[0] or None, "stunden": planned,
+                     "auftraege": sorted(orders[k]["nr"] for k, n in offer_of.items() if n == nr and k != oid)}
+        out.append({"id": oid, **{k: o.get(k, "") for k in ("nr", "kunde", "beschrieb", "menge", "termin", "offerte")},
+                    "vorlage": offer, "ab": confirmed.get(o["nr"]), "werte": o.get("nachkalkulation") or {},
+                    "stationen": [{"key": k, "name": STATION_NAMES.get(k, k), "minuten": whole_minutes(sum(worked(r) for r in own[k])),
+                                   "art": o.get(STATION_OPTIONS[k][0], "") if k in STATION_OPTIONS else "", "pruefen": any(unusual(r) for r in own[k])}
+                                  for k in sorted(own, key=STATIONS.index)],
+                    "ohne_zeit": [STATION_NAMES[k] for k in o["route"] if k not in OUTSIDE and k not in own],
+                    "extern": [STATION_NAMES[k] for k in o["route"] if k in OUTSIDE],
+                    "material": " / ".join(filter(None, map(material_text, (o.get("material") or {}).values())))})
+    return out
 
 
 def contact_text(c):
@@ -1159,7 +1244,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = con.execute("SELECT id,data FROM orders WHERE deleted=0 ORDER BY id")
             return 200, [{"id": r["id"], **visible_order(user, json.loads(r["data"]))} for r in rows]
 
-        m = re.fullmatch(r"/api/orders/(a-[a-z0-9]{8})(/book|/restore|/storage|/material|/verzinkerei|/versand|/notiz|/delivered|/transport|/times\.xlsx)?", path)
+        m = re.fullmatch(r"/api/orders/(a-[a-z0-9]{8})(/book|/restore|/storage|/material|/verzinkerei|/versand|/notiz|/delivered|/transport|/nachkalkulation|/times\.xlsx)?", path)
         if m:
             oid, sub = m.groups()
             if sub == "/book" and method == "POST":
@@ -1299,6 +1384,11 @@ class Handler(BaseHTTPRequestHandler):
                 save_order(con, oid, data)
                 log(con, login, "Notiz hinzugefügt", data["nr"], note)
                 return 200, {"ok": True}
+            if sub == "/nachkalkulation" and method == "PUT":
+                if user["role"] == "werkstatt":
+                    raise Fail(403, "Die Nachkalkulation sehen nur Büro, Buchhaltung und Admin.")
+                save_calculation(con, user, oid, get_order(con, oid), body)
+                return 200, {"ok": True}
             if sub == "/times.xlsx" and method == "GET":
                 if user["role"] not in ("admin", "buchhaltung"):
                     raise Fail(403, "Zeiten sieht nur die Buchhaltung.")
@@ -1402,6 +1492,20 @@ class Handler(BaseHTTPRequestHandler):
                 if {"kunde", "adresse", "kontakt"} & diff.keys():
                     save_customer(con, login, data["kunde"], data["adresse"] or None, data["kontakt"])
                 return 200, {"ok": True, "id": row["id"], "nr": row["nummer"]}
+            raise Fail(404, "Unbekannte Adresse.")
+
+        if path in ("/api/nachkalkulation", "/api/ansaetze"):
+            if user["role"] == "werkstatt":
+                raise Fail(403, "Die Nachkalkulation sehen nur Büro, Buchhaltung und Admin.")
+            before = get_setting(con, "ansaetze")
+            if path == "/api/nachkalkulation" and method == "GET":
+                return 200, {"ansaetze": before, "auftraege": calculations(con)}
+            if path == "/api/ansaetze" and method == "PUT":
+                rates = clean_rates(body)
+                set_setting(con, "ansaetze", rates)
+                if rates != before:
+                    log(con, login, "Stundenansätze geändert", "Nachkalkulation", {"vorher": before, "nachher": rates})
+                return 200, {"ok": True}
             raise Fail(404, "Unbekannte Adresse.")
 
         if path in ("/api/times", "/api/times.csv") and method == "GET":
