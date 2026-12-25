@@ -352,12 +352,11 @@ const VERSION = "2026-12-25.9";   // same value as in server.py
   }
 
 
-  // ---- price list of materials: office keeps it, accounting reads it ----
+  // ---- price list of materials: office and accounting keep it, only the office deletes ----
   const MATERIAL_GROUPS = ["Stahl","CNS","Alu","Schrauben/Normteile","Verbrauchsmaterial","Anderes"], MATERIAL_UNITS = ["kg","100 kg","t","m","m²","Stk","Tafel","Stange","Liter"];
   // Prices per kg may have more than two decimals.
   const priceText = n => n == null ? "" : n.toLocaleString("de-CH",{minimumFractionDigits:2,maximumFractionDigits:4});
   async function showMaterials(){
-    const readOnly = me.role === "buchhaltung";
     let rows = await api("GET","/api/materials");
     const search = el("input",{type:"search",className:"grow",placeholder:"Material, Artikelnummer oder Lieferant suchen",ariaLabel:"Material suchen",autocomplete:"off"});
     const group = select("Materialgruppe", [["","Alle Gruppen"], ...MATERIAL_GROUPS.map(g => [g,g])], "", () => draw());
@@ -367,7 +366,7 @@ const VERSION = "2026-12-25.9";   // same value as in server.py
       const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
       const found = rows.filter(m => (!group.value || m.gruppe === group.value) && words.every(w => [m.bezeichnung, m.artikelnr, m.lieferant, m.gruppe, m.bemerkung].join(" ").toLowerCase().includes(w)));
       box.replaceChildren(found.length ? table(["Material","Preis CHF","Preis vom","Lieferant","Artikelnummer","Gruppe"], found.map(m => {
-        const open = readOnly ? {} : {className:"click",tabIndex:0,onclick:() => edit(m),onkeydown:e => { if (e.key === "Enter") edit(m); }};
+        const open = {className:"click",tabIndex:0,onclick:() => edit(m),onkeydown:e => { if (e.key === "Enter") edit(m); }};
         return el("tr",open, el("td",{}, el("b",{textContent:m.bezeichnung}), m.bemerkung && el("div",{className:"muted",textContent:m.bemerkung})),
           cell(m.preis == null ? "ohne Preis" : `${priceText(m.preis)} / ${m.einheit}`, "price"), cell(fmtDate(m.stand)), cell(m.lieferant), cell(m.artikelnr), cell(m.gruppe));
       })) : el("p",{className:"muted",textContent:rows.length ? "Kein Material passt zur Suche." : "Noch kein Material erfasst."}));
@@ -385,7 +384,7 @@ const VERSION = "2026-12-25.9";   // same value as in server.py
         error.textContent = "";
         try { await api(method, "/api/materials" + (m ? "/" + m.id : ""), body); d.close(); say(done); await load(); } catch (x) { error.textContent = x.message; }
       };
-      const remove = m && el("button",{type:"button",textContent:"Löschen",onclick:() => {
+      const remove = m && me.role !== "buchhaltung" && el("button",{type:"button",textContent:"Löschen",onclick:() => {
         if (remove.dataset.sure) return send("DELETE", {}, "Material gelöscht");
         remove.dataset.sure = "1"; remove.textContent = "Wirklich löschen?";
       }});
@@ -401,7 +400,7 @@ const VERSION = "2026-12-25.9";   // same value as in server.py
       const d = dialog(m ? "Material ändern" : "Neues Material", true, f);
     }
     search.oninput = draw;
-    page("material", "", el("div",{className:"row"}, el("h1",{className:"grow",textContent:"Material"}), !readOnly && el("button",{type:"button",className:"primary",onclick:() => edit(null)}, icon("plus"), "Neues Material")),
+    page("material", "", el("div",{className:"row"}, el("h1",{className:"grow",textContent:"Material"}), el("button",{type:"button",className:"primary",onclick:() => edit(null)}, icon("plus"), "Neues Material")),
       el("div",{className:"row"}, search, group), box);
     draw(); d_focus(search);
   }

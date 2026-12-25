@@ -1791,16 +1791,16 @@ class Handler(BaseHTTPRequestHandler):
 
         m = re.fullmatch(r"/api/materials(?:/(\d+))?", path)
         if m:
-            # Price list: office keeps it, accounting may look at it.
+            # Price list: office and accounting keep it, only the office deletes.
             if user["role"] not in ("admin", "buero", "buchhaltung"):
                 raise Fail(403, "Materialpreise sehen nur Büro, Buchhaltung und Admin.")
             mid = int(m.group(1)) if m.group(1) else None
             if method == "GET" and mid is None:
                 return 200, sorted(price_list(con), key=lambda r: (MATERIAL_GROUPS.index(r["gruppe"]), r["bezeichnung"].casefold(), r["lieferant"].casefold()))
-            need_office()
             if (method == "POST" and mid is None) or (method == "PATCH" and mid is not None):
                 return 200, {"ok": True, "id": save_material(con, login, clean_material(body), mid)}
             if method == "DELETE" and mid is not None:
+                need_office()
                 row = con.execute("SELECT data FROM materials WHERE id=?", (mid,)).fetchone()
                 if not row:
                     raise Fail(404, "Material nicht gefunden.")
