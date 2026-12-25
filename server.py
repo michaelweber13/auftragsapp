@@ -11,14 +11,14 @@
   python3 server.py passwort <login>                       neues Einmal-Passwort
   python3 server.py scanner-laden                          Kamera-Scanner (jsQR) herunterladen
 """
-import argparse, csv, datetime, hashlib, hmac, io, ipaddress, json, os, re, secrets, shutil, socket, sqlite3, ssl, sys, tempfile, threading, time, zipfile
+import argparse, csv, datetime, hashlib, hmac, io, ipaddress, json, os, re, secrets, shutil, signal, socket, sqlite3, ssl, sys, tempfile, threading, time, zipfile
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from xml.sax.saxutils import escape
-
 import materialkosten
+from stoerungen import Stoerungen
 
 BASE = Path(__file__).resolve().parent
 STATIC = BASE / "static"
@@ -67,6 +67,7 @@ MATERIAL_GROUPS = [*MATERIAL_TYPES, "Schrauben/Normteile", "Verbrauchsmaterial",
 MATERIAL_UNITS = ["kg", "100 kg", "t", "m", "m²", "Stk", "Tafel", "Stange", "Liter"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
+TROUBLE = Stoerungen(DATA)   # errors of the server and the backups, shown to the admin
 
 
 class Fail(Exception):
@@ -347,8 +348,9 @@ def automation_loop():
         try:
             with LOCK, database() as con:
                 run_automation(con)
+            TROUBLE.works("automatik")
         except Exception as e:  # keep serving, try again
-            print("Automatische Pause fehlgeschlagen:", repr(e), file=sys.stderr, flush=True)
+            TROUBLE.report("automatik", "Die automatische Pause funktioniert nicht. Laufende Zeiten werden nicht angehalten.", e)
         time.sleep(10)
 
 
@@ -1172,31 +1174,56 @@ def backup(copy_to=None, name=None):
     verify(part)
     os.replace(part, target)
     if copy_to:
-        Path(copy_to).mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(target, Path(copy_to) / target.name)
-    limit = (datetime.date.today() - datetime.timedelta(days=KEEP_DAYS)).isoformat()
-    for folder in [BACKUPS] + ([Path(copy_to)] if copy_to else []):
-        for old in folder.glob("auftraege-????-??-??.db"):
-            if old.stem[-10:] < limit:
-                old.unlink()
+        copy_backup(target, copy_to)
+    remove_old(BACKUPS)
     return target
 
 
+def copy_backup(target, copy_to):
+    folder = Path(copy_to)
+    folder.mkdir(parents=True, exist_ok=True)
+    part = folder / (target.stem + ".part")   # an interrupted copy must not look like a good one
+    shutil.copyfile(target, part)
+    verify(part)
+    os.replace(part, folder / target.name)
+    remove_old(folder)
+
+
+def remove_old(folder):
+    limit = (datetime.date.today() - datetime.timedelta(days=KEEP_DAYS)).isoformat()
+    for old in folder.glob("auftraege-????-??-??.db"):
+        if old.stem[-10:] < limit:
+            old.unlink()
+
+
+def daily_backup(copy_to):
+    """One round of backup_loop: makes what is still missing today. The second place is tried again by itself."""
+    target = BACKUPS / f"auftraege-{datetime.date.today().isoformat()}.db"
+    TROUBLE.busy = time.time()
+    try:
+        try:
+            # Never overwrite today's backup after a restart: it may be the last good state.
+            if not target.exists():
+                print("Backup erstellt und geprüft:", backup(), flush=True)
+            TROUBLE.works("backup", target.stat().st_mtime)
+        except Exception as e:  # keep serving, try again in an hour
+            return TROUBLE.report("backup", "Das tägliche Backup ist fehlgeschlagen. Der Server versucht es jede Stunde wieder.", e)
+        if not copy_to:
+            return TROUBLE.works("backup-kopie")
+        try:
+            copy = Path(copy_to) / target.name
+            if not copy.exists():
+                copy_backup(target, copy_to)
+            TROUBLE.works("backup-kopie", copy.stat().st_mtime)
+        except Exception as e:
+            TROUBLE.report("backup-kopie", f"Das Backup konnte nicht am zweiten Ort abgelegt werden ({copy_to}). Der Server versucht es jede Stunde wieder.", e)
+    finally:
+        TROUBLE.busy = None
+
+
 def backup_loop(copy_to):
-    done = None
     while True:
-        today = datetime.date.today()
-        if done != today:
-            try:
-                # Never overwrite today's backup after a restart: it may be the last good state.
-                target = BACKUPS / f"auftraege-{today.isoformat()}.db"
-                if target.exists():
-                    done = today
-                    continue
-                print("Backup erstellt und geprüft:", backup(copy_to), flush=True)
-                done = today
-            except Exception as e:  # keep serving, try again in an hour
-                print("BACKUP FEHLGESCHLAGEN:", e, file=sys.stderr, flush=True)
+        daily_backup(copy_to)
         time.sleep(3600)
 
 
@@ -1298,7 +1325,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionError):
             pass
         except Exception as e:
-            print("Fehler:", repr(e), file=sys.stderr, flush=True)
+            TROUBLE.report("fehler", "Eine Aktion in der App ist fehlgeschlagen.", e, f"{self.command} {'/'.join(urlsplit(self.path).path.split('/')[:3])[:60]}")
             self.send(500, {"error": "Serverfehler."})
 
     do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = handle_request
@@ -1751,6 +1778,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/log.csv" and method == "GET":
             return csv_file("Protokoll.csv", ["Zeit", "Login", "Aktion", "Auftrag/Benutzer", "Details"],
                             [list(r) for r in con.execute("SELECT ts,login,action,target,detail FROM log ORDER BY id")])
+        if path.startswith("/api/stoerungen"):
+            if user["role"] != "admin":
+                raise Fail(403, "Die Störungen sieht nur der Admin.")
+            if path == "/api/stoerungen" and method == "GET":
+                return 200, TROUBLE.overview()
+            if path == "/api/stoerungen/gelesen" and method == "POST" and isinstance(body.get("gesehen"), dict):
+                if TROUBLE.mark_read(body["gesehen"]):
+                    log(con, login, "Störungen als erledigt markiert")
+                return 200, {"ok": True}
+            raise Fail(404, "Nicht gefunden.")
         if path == "/api/deleted" and method == "GET":
             rows = con.execute("SELECT id,data FROM orders WHERE deleted=1")
             return 200, [{"id": r["id"], **json.loads(r["data"])} for r in rows]
@@ -1833,6 +1870,11 @@ class Server(ThreadingHTTPServer):
                 return
         super().finish_request(request, address)
 
+    def handle_error(self, request, address):
+        error = sys.exc_info()[1]
+        if not isinstance(error, (ConnectionError, TimeoutError, ssl.SSLError)):   # a lost connection is nothing unusual
+            TROUBLE.report("fehler", "Eine Anfrage konnte nicht beantwortet werden.", error)
+
 
 def lan_address():
     # A UDP "connect" sends nothing; it only shows which own address leads into the network.
@@ -1861,6 +1903,22 @@ def start(args):
         sys.exit(f"\nPort {port} ist besetzt. Läuft die App schon in einem anderen Fenster? Dieses zuerst schliessen (Ctrl + C).")
     server.local_only = args.heimnetz
     # Only now: as long as an older server is still running it must find its data unchanged.
+    DATA.mkdir(parents=True, exist_ok=True)
+    TROUBLE.start(bool(args.backup_kopie))
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))   # stopped by the system: a normal end
+    try:
+        serve(server, args, host, port)
+    except KeyboardInterrupt:
+        print("Server beendet.", flush=True)
+    except Exception as e:
+        TROUBLE.report("absturz", "Der Server ist abgestürzt.", e)
+        sys.exit("Der Server ist abgestürzt. Einzelheiten stehen in " + str(DATA / "fehler.log"))
+    finally:
+        TROUBLE.stop()
+
+
+def serve(server, args, host, port):
     init_db()
     with database() as con:
         if not con.execute("SELECT 1 FROM users").fetchone():

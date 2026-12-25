@@ -1078,6 +1078,45 @@ const VERSION = "2026-12-25.6";   // same value as in server.py
         el("button",{textContent:"Wiederherstellen",onclick:async () => { try { await api("POST",`/api/orders/${o.id}/restore`,{}); refresh(); say(`Auftrag ${o.nr} wiederhergestellt`); showDeleted(); } catch (x) { say(x.message); } }})))));
   }
 
+  // ---- errors of the server and the backups, admin only ----
+  const fmtDay = t => new Date(t*1000).toLocaleString("de-CH",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+  async function checkTrouble(){
+    let t;
+    try { t = await api("GET","/api/stoerungen"); } catch { return null; }   // no connection: refresh() already says so
+    const list = t.meldungen, bar = document.getElementById("stoerung");
+    // Only touched when something changed, so that screen readers do not repeat it every minute.
+    const text = !list.length ? "" : list[0].text + (list.length > 1 ? ` (+ ${list.length - 1} weitere)` : "");
+    if (bar.dataset.text !== text) {
+      bar.dataset.text = text;
+      bar.replaceChildren(icon("alert"), el("span",{className:"grow",textContent:text}),
+        el("button",{type:"button",textContent:"Ansehen",onclick:async () => { if (!leave()) return; try { await showTrouble(); } catch (x) { say(x.message); } }}));
+      bar.hidden = !text;
+    }
+    const badge = document.querySelector("[data-nav=stoerungen] .count");
+    if (badge) { badge.textContent = list.length; badge.hidden = !list.length; }
+    return t;
+  }
+  async function showTrouble(){
+    const t = await checkTrouble();
+    if (!t) throw new Error("Keine Verbindung zum Server.");
+    const open = t.meldungen.filter(m => !m.dauernd);
+    const row = m => el("div",{className:"trouble"}, el("b",{className:m.dauernd ? "late" : "",textContent:m.text}),
+      el("span",{className:"sub",textContent:m.anzahl > 1 ? `${m.anzahl} Mal, zuerst ${fmtDay(m.erstes)}, zuletzt ${fmtDay(m.letztes)}` : fmtDay(m.letztes)}),
+      m.dauernd && el("span",{className:"sub",textContent:"Verschwindet von selbst, sobald es wieder funktioniert."}),
+      m.technisch && el("span",{className:"sub",textContent:"Technisch: " + m.technisch}));
+    const fact = (name, text, late) => el("div",{className:"fact"}, el("span",{className:"muted",textContent:name}), el("span",{className:late ? "late" : "",textContent:text}));
+    page("stoerungen", "Störungen",
+      el("section",{className:"card"}, el("h2",{textContent:"Backup"}),
+        fact("Letztes Backup", t.backup ? fmtDay(t.backup) : "Noch keines", !t.backup),
+        fact("Zweiter Ort", !t.kopie_aktiv ? "Nicht eingerichtet. Fällt dieser PC aus, sind auch die Backups weg (Anleitung, Abschnitt 5)."
+          : t.kopie ? "Letzte Kopie " + fmtDay(t.kopie) : "Noch keine Kopie", !t.kopie_aktiv || !t.kopie)),
+      t.meldungen.length ? el("div",{className:"rows"}, ...t.meldungen.map(row)) : el("p",{className:"empty",textContent:"Keine Störungen."}),
+      !!open.length && el("button",{type:"button",className:"btn",textContent:"Als erledigt markieren",onclick:async () => {
+        try { await api("POST","/api/stoerungen/gelesen",{gesehen:Object.fromEntries(open.map(m => [m.id, m.anzahl]))}); await showTrouble(); } catch (x) { say(x.message); }
+      }}),
+      el("p",{className:"muted",textContent:"Alle Fehler stehen mit den technischen Angaben in der Datei «fehler.log» im Ordner «daten» auf dem Server."}));
+  }
+
   // ---- data, in the form the app expects ----
   let listener = null, last = "", timer = null;
   async function refresh(){
@@ -1173,7 +1212,7 @@ const VERSION = "2026-12-25.6";   // same value as in server.py
     // A page asks before it throws away typed input; "key" marks the open page in the menu.
     const nav = (key, symbol, text, open) => { const b = el("button",{type:"button",className:"nav",onclick:async () => { if (!leave()) return; try { await open(); } catch (x) { say(x.message); } }}, icon(symbol), text); b.dataset.nav = key; return b; };
     const admin = me.role === "admin", books = me.role === "buchhaltung";
-    const manage = [admin && nav("benutzer","person","Benutzer",showUsers), admin && nav("einstellungen","gear","Einstellungen",showSettings), admin && nav("protokoll","log","Protokoll",showLog), office && nav("geloescht","trash","Gelöschte Aufträge",showDeleted)].filter(Boolean);
+    const manage = [admin && nav("benutzer","person","Benutzer",showUsers), admin && nav("einstellungen","gear","Einstellungen",showSettings), admin && nav("protokoll","log","Protokoll",showLog), admin && nav("stoerungen","alert","Störungen",showTrouble), office && nav("geloescht","trash","Gelöschte Aufträge",showDeleted)].filter(Boolean);
     document.getElementById("menu").append(...[nav("auftraege","list","Aufträge",() => go("list")),
       (office || books) && nav("offerten","offer","Offerten",() => showPapers("offer")), (office || books) && nav("bestaetigungen","check","Auftrags\u00adbestätigungen",() => showPapers("confirmation")), office && nav("kunden","person","Kunden",showCustomers),
       (office || books) && nav("material","box","Material",showMaterials),
@@ -1182,6 +1221,10 @@ const VERSION = "2026-12-25.6";   // same value as in server.py
     document.getElementById("account").append(
       el("button",{type:"button",className:"nav",onclick:() => changePassword(false)}, icon("key"), "Passwort ändern"),
       el("button",{type:"button",className:"nav",onclick:async () => { if (!leave()) return; await api("POST","/api/logout",{}); location.reload(); }}, icon("out"), "Abmelden"));
+    if (admin) {
+      document.querySelector("[data-nav=stoerungen]").append(el("span",{className:"count",hidden:true}));
+      checkTrouble(); setInterval(checkTrouble, 60000);
+    }
     render();
     applyStation();
     if (me.role === "buchhaltung") window.setScope?.("fertig");
