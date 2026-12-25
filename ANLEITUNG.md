@@ -57,8 +57,9 @@ Der Server muss dauerhaft laufen (Windows: Aufgabenplanung «beim Systemstart»;
 Seite öffnen. iPhone (Safari): Teilen → «Zum Home-Bildschirm». Android (Chrome): Menü → «App installieren».
 
 ## 4. Benutzer, Rollen und Stationen
-Als Admin unter «Verwaltung» auf «Benutzer», dann «Neuer Benutzer»: Name und Passwort eingeben, Rolle und Station wählen.
+Als Admin unter «Verwaltung» auf «Benutzer» (in der Buchhaltung steht «Benutzer» direkt im Menü), dann «Neuer Benutzer»: Name und Passwort eingeben, Rolle und Station wählen.
 Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigenes Passwort.
+Die Buchhaltung kann neue Benutzer anlegen, aber keinen Admin. Bestehende Benutzer ändern, sperren oder ein neues Passwort setzen kann nur der Admin.
 
 - **Station fest:** Die Person sieht und bucht nur an dieser Station. Ändern kann das nur der Admin.
 - **Ohne Häkchen:** Die Station ist nur der Startwert nach dem Anmelden und kann gewechselt werden.
@@ -87,7 +88,8 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 | Transport planen, Reihenfolge ändern | ja | ja | nein | nein (nur ansehen) |
 | Zum Verzinker oder Beschichter schicken, zurückmelden | ja | ja | ja (mit dieser Station) | nein (nur ansehen) |
 | Etikett drucken | ja | ja | ja | ja |
-| Benutzer und Stationen verwalten | ja | nein | nein | nein |
+| Benutzer ansehen und neue anlegen | ja | nein | nein | ja (keinen Admin) |
+| Benutzer und Stationen ändern, sperren, Passwort setzen | ja | nein | nein | nein |
 | Einstellungen (Pause, Feierabend, Etikett) | ja | nein | nein | nein |
 
 Passwort des Admins vergessen: `python3 server.py passwort admin`.

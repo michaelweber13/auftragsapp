@@ -52,8 +52,9 @@ RIGHTS = [
     ("Zeit korrigieren", {ADMIN, ACCOUNTING}, "PATCH", "/api/times/{time}", {"minuten": 42, "grund": "Vergessen"}),
     ("Protokoll ansehen", {ADMIN}, "GET", "/api/log", None),
     ("Protokoll als CSV", {ADMIN}, "GET", "/api/log.csv", None),
-    ("Benutzer ansehen", {ADMIN}, "GET", "/api/users", None),
-    ("Benutzer erstellen", {ADMIN}, "POST", "/api/users", {"name": "Neu", "role": ADMIN, "password": PASSWORD}),
+    ("Benutzer ansehen", {ADMIN, ACCOUNTING}, "GET", "/api/users", None),
+    ("Benutzer erstellen", {ADMIN, ACCOUNTING}, "POST", "/api/users", {"name": "Neu", "role": SHOP, "password": PASSWORD}),
+    ("Admin erstellen", {ADMIN}, "POST", "/api/users", {"name": "Neu", "role": ADMIN, "password": PASSWORD}),
     ("Benutzer ändern", {ADMIN}, "PATCH", "/api/users/{user}", {"role": ADMIN}),
     ("Einstellungen ansehen", {ADMIN}, "GET", "/api/settings", None),
     ("Automatik einstellen", {ADMIN}, "PUT", "/api/settings/automatik", AUTOMATION),
@@ -152,6 +153,19 @@ class Rights(AppTest):
         self.assertEqual({t["id"] for t in self.times()}, {running, done})
         self.assertEqual({t["id"] for t in self.times(client)}, {done})
         self.assertEqual({t["id"] for t in self.ok(client, "GET", "/api/times?status=laufend")}, {done})
+
+    def test_accounting_creates_users(self):
+        """Die Buchhaltung legt Benutzer an (steht im Protokoll), aber keinen Admin, und ändert keine bestehenden."""
+        client = self.person("Carla", ACCOUNTING)
+        self.ok(client, "POST", "/api/users", {"name": "Neu", "role": SHOP, "password": PASSWORD, "station": "lasern", "locked": True})
+        self.refused(403, client, "POST", "/api/users", {"name": "Chef", "role": ADMIN, "password": PASSWORD})
+        users = {u["name"]: u for u in self.ok(client, "GET", "/api/users")}
+        self.assertNotIn("Chef", users)
+        self.assertEqual((users["Neu"]["role"], users["Neu"]["stations"]), (SHOP, ["lasern"]))
+        for name in ("Neu", "Carla", "Anna"):
+            for change in ({"role": ADMIN}, {"password": PASSWORD}, {"active": False}, {"station": "kanten"}):
+                self.refused(403, client, "PATCH", f"/api/users/{users[name]['id']}", change)
+        self.assertIn(("carla", "Neu"), [(e["login"], e["target"]) for e in self.ok(self.admin, "GET", "/api/log") if e["action"] == "Benutzer erstellt"])
 
     def test_admin_cannot_lock_themselves_out(self):
         """Der Admin kann sich nicht selber sperren oder die Rolle wegnehmen."""
