@@ -4,7 +4,7 @@ Braucht nur Python 3.10 oder neuer. Unter Windows `python` statt `python3` schre
 Alle Befehle im Ordner `auftragsapp` ausführen.
 
 ## So ist die App aufgebaut
-- **Am PC** steht das Menü links: Aufträge, Offerten, Auftragsbestätigungen, Kunden, Material, Transport, Zeiten und «Verwaltung» (Benutzer, Einstellungen,
+- **Am PC** steht das Menü links: Aufträge, Offerten, Auftragsbestätigungen, Kunden, Material, Transport, Zeiten, Nachkalkulation und «Verwaltung» (Benutzer, Einstellungen,
   Protokoll, Gelöschte Aufträge). Jede Person sieht nur, was ihre Rolle erlaubt. Unten im Menü: Hell/Dunkel, Passwort, Abmelden.
 - **Am Handy** ist unten eine Leiste mit «Aufträge», «Scannen» und «Mehr» (das ganze Menü).
 - **Aufträge** hat vier Listen: Laufend, Ausser Haus, Fertig im Lager, Archiv. Die laufenden sind nach Termin gruppiert:
@@ -78,6 +78,7 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 | Materialverzeichnis führen | ja | ja | nein | nein (nur ansehen) |
 | Zeiten ansehen | ja (alle) | nein | nein | ja (nur fertige Aufträge) |
 | Zeiten korrigieren | ja | nein | nein | ja |
+| Nachkalkulation und Stundenansätze | ja | ja | nein | ja |
 | Transportplan und «Ausser Haus» ansehen | ja | ja | nein | ja |
 | Transport planen, Reihenfolge ändern | ja | ja | nein | nein (nur ansehen) |
 | Zum Verzinker oder Beschichter schicken, zurückmelden | ja | ja | ja (mit dieser Station) | nein (nur ansehen) |
@@ -116,6 +117,26 @@ Minuten eingeben und einen Grund angeben. Es zählt dann diese Zeit; Start und E
 Excel-Dateien. Alte und neue Zeit und der Grund kommen ins Protokoll, der Eintrag ist als «korrigiert» markiert. Stimmt eine Zeit über
 12 Stunden doch, dieselbe Zeit mit Grund speichern, dann verschwindet sie aus «Bitte prüfen». Wird eine noch laufende Zeit korrigiert,
 endet sie, und die Station steht auf «Pausiert» und kann mit «Weiter» fortgesetzt werden. Verworfene Zeiten lassen sich nicht korrigieren.
+
+## Nachkalkulation
+Menü **«Nachkalkulation»** (Admin, Büro und Buchhaltung): vergleicht bei jedem fertigen Auftrag die gebrauchten Stunden und die Kosten mit
+der Offerte. Alle Beträge sind ohne MWST. Aufträge erscheinen unter «Zu prüfen», sobald sie fertig sind und einen Lagerort haben.
+
+1. **Einmalig «Stundenansätze» eintragen:** was eine Arbeitsstunde die Firma kostet, allgemein und wenn nötig abweichend pro Station.
+   Ohne Ansatz werden nur die Stunden verglichen.
+2. **Beim Schreiben der Offerte** unten «Geplante Stunden» eintragen. Sie sind nur intern und werden nicht gedruckt. Leer lassen, wenn die
+   Stunden als Positionen mit der Einheit «Std» oder «h» in der Offerte stehen, dann zählt die App diese zusammen.
+3. **Auftrag anklicken:** Offertbetrag, geplante und gebrauchte Stunden stehen schon da. Materialkosten und Fremdarbeiten (z. B. Verzinken)
+   von Hand eintragen. Ergebnis = Offerte − Arbeit − Material − Fremdarbeiten. Solange Kosten fehlen, steht «vorläufig» dabei.
+4. **«Abschliessen»**, wenn alles stimmt. Der Auftrag wechselt zu «Abgeschlossen» und behält die Stundenansätze von diesem Tag. Spätere
+   Korrekturen an den Zeiten oder an der Offerte wirken sich weiterhin aus. «Wieder öffnen» geht jederzeit.
+
+- Die Offerte wird über die Offertennummer im Auftrag gefunden. Ist sie nicht in der App, Betrag und geplante Stunden selber eintragen.
+  Eingetragene Werte gehen immer vor.
+- Gehören mehrere Aufträge zur selben Offerte, trägt man bei jedem seinen Anteil ein, damit nicht jeder mit dem ganzen Betrag rechnet.
+- Gelbe Hinweise zeigen, was fehlt: Stationen ohne erfasste Zeit, Zeiten über 12 Stunden oder ein anderer Betrag in der Auftragsbestätigung.
+- Es stehen nur Stunden pro Station da, keine Namen. Wer wie lange gearbeitet hat, sehen weiterhin nur Admin und Buchhaltung unter «Zeiten».
+- Änderungen an Nachkalkulation und Stundenansätzen kommen ins Protokoll.
 
 ## Auftragsnummer, Scannen, Lagerung
 - Die Auftragsnummer wird fortlaufend vergeben (höchste bisherige Zahl + 1) und kann nicht geändert werden.

@@ -1,5 +1,5 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-25.2";   // same value as in server.py
+const VERSION = "2026-12-25.4";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -478,7 +478,8 @@ const VERSION = "2026-12-25.2";   // same value as in server.py
       deliver: may && isFinished(o) && !o.ausgeliefert && el("button",{type:"button",className:"ok",onclick:() => delivered(o, true)}, icon("check"), pickup ? "Abgeholt" : "Ausgeliefert"),
       confirm: me.role !== "werkstatt" && el("button",{type:"button",title:"Auftragsbestätigung schreiben",ariaLabel:"Auftragsbestätigung schreiben",onclick:() => confirmOrder(o)}, icon("offer"), el("span",{className:"wideonly",textContent:"Auftragsbestätigung"})),
       undo: may && !!o.ausgeliefert && el("button",{type:"button",textContent:pickup ? "Abholung zurücknehmen" : "Auslieferung zurücknehmen",onclick:() => delivered(o, false)}),
-      excel: (me.role === "admin" || me.role === "buchhaltung") && el("a",{className:"btn",href:`/api/orders/${o.id}/times.xlsx`,textContent:"Zeiterfassung als Excel"})
+      excel: (me.role === "admin" || me.role === "buchhaltung") && el("a",{className:"btn",href:`/api/orders/${o.id}/times.xlsx`,textContent:"Zeiterfassung als Excel"}),
+      calc: me.role !== "werkstatt" && isFinished(o) && el("button",{type:"button",textContent:"Nachkalkulation",onclick:() => showCalc(o.id).catch(x => say(x.message))})
     };
   };
 
@@ -879,6 +880,8 @@ const VERSION = "2026-12-25.2";   // same value as in server.py
           el("div",{className:"row"}, el("label",{},"Rabatt %",input("rabatt",{inputMode:"decimal",className:"num"})), el("label",{},"MWST %",input("mwst",{inputMode:"decimal",className:"num"})), el("div",{className:"grow"}), totals), priceless,
           el("label",{},"Schlusstext",area("schluss",3)),
           isOffer && el("label",{},"Status",(() => { const s = select("Status", OFFER_STATUS, o.status, e => { o.status = e.target.value; }); s.disabled = readOnly; return s; })()),
+          isOffer && el("div",{}, el("label",{className:"planned"},"Geplante Stunden (nur intern, wird nicht gedruckt)",input("stunden",{inputMode:"decimal",className:"num",placeholder:"z. B. 12.5"})),
+            el("div",{className:"muted",textContent:"Für die Nachkalkulation. Leer lassen, wenn die Stunden als Positionen mit Einheit «Std» oder «h» in der Offerte stehen."})),
           isOffer && old?.auftrag && el("div",{textContent:`Daraus erstellt: Auftrag ${old.auftrag}`}),
           error,
           el("div",{className:"row"}, !readOnly && el("button",{type:"button",className:"primary",textContent:"Speichern",onclick:() => save()}),
@@ -889,6 +892,153 @@ const VERSION = "2026-12-25.2";   // same value as in server.py
     }
     if (!start) return list();
     edit(start.old || null, start.fill);
+  }
+
+  // ---- recalculation: hours used and costs against the offer, for finished orders ----
+  async function showCalc(openId){
+    let rates, rows, tab = "offen", openOrder = openId || "";
+    const box = el("div",{className:"stackwide"});
+    const clock = m => `${Math.floor(m/60)}:${String(m%60).padStart(2,"0")} h`, planned = h => clock(Math.round(h * 60));
+    const signed = (n, text) => (n < 0 ? "− " : n > 0 ? "+ " : "") + text(Math.abs(n));
+    const francs = n => signed(n, chf), typed = v => blank(v) ? null : num(v), good = n => n < 0 ? "late" : "ready";
+    const isClosed = x => !!x.werte.abgeschlossen;
+
+    // w: the values typed by hand. Whatever is not known stays null, so that no result is shown that looks better than it is.
+    function calc(x, w){
+      const shared = x.vorlage?.auftraege.length > 0, offer = shared ? null : x.vorlage;
+      const r = x.werte.abgeschlossen?.ansaetze || rates, rate = k => r.stationen[k] ?? r.allgemein;
+      const amount = typed(w.betrag) ?? offer?.netto ?? null, hours = typed(w.stunden) ?? offer?.stunden ?? null;
+      const min = x.stationen.reduce((n,s) => n + s.minuten, 0), lines = x.stationen.map(s => ({...s, rate:rate(s.key), cost:rate(s.key) == null ? null : s.minuten / 60 * rate(s.key)}));
+      const work = min && lines.every(s => s.cost != null || !s.minuten) ? lines.reduce((n,s) => n + (s.cost || 0), 0) : null;
+      const cost = work == null ? null : work + (typed(w.material) || 0) + (typed(w.fremd) || 0), result = amount == null || cost == null ? null : amount - cost;
+      const missing = [
+        shared && amount == null && `Die Offerte ${x.vorlage.nr} gilt auch für ${x.vorlage.auftraege.length > 1 ? "die Aufträge" : "Auftrag"} ${x.vorlage.auftraege.join(", ")}. Bitte den Anteil dieses Auftrags eintragen.`,
+        !shared && amount == null && (x.vorlage ? `Die Offerte ${x.vorlage.nr} hat keinen Preis. Bitte den Offertbetrag eintragen.` : x.offerte ? `Die Offerte ${x.offerte} ist nicht in der App. Bitte den Offertbetrag eintragen.` : "Keine Offerte zum Auftrag gefunden. Bitte den Offertbetrag eintragen."),
+        hours == null && "Geplante Stunden fehlen.",
+        !min && "Für diesen Auftrag sind keine Stunden erfasst.",
+        min > 0 && work == null && "Der Stundenansatz fehlt. Er wird in der Liste unter «Stundenansätze» eingetragen.",
+        min > 0 && x.ohne_zeit.length > 0 && `Ohne erfasste Zeit: ${x.ohne_zeit.join(", ")}.`,
+        x.stationen.some(s => s.pruefen) && "Eine Zeit ist länger als 12 Stunden, vermutlich ging das Beenden vergessen.",
+        typed(w.material) == null && "Materialkosten sind noch nicht eingetragen.",
+        x.extern.length > 0 && typed(w.fremd) == null && `Kosten für ${x.extern.join(" und ")} sind noch nicht eingetragen.`].filter(Boolean);
+      // Costs that are still missing make the result look better than it is.
+      const early = typed(w.material) == null || (x.extern.length > 0 && typed(w.fremd) == null) || x.ohne_zeit.length > 0;
+      return {early, amount, hours, min, lines, work, cost, result, missing, percent:result != null && amount ? result / amount * 100 : null, over:hours == null || !min ? null : min - Math.round(hours * 60)};
+    }
+    const percentText = c => c.percent == null ? "" : signed(Math.round(c.percent * 10) / 10, n => n.toLocaleString("de-CH")) + "\u00a0%";
+    const about = x => [x.beschrieb, x.menge && x.menge + " Stk."].filter(Boolean).join(", ");
+
+    async function load(){ ({ansaetze:rates, auftraege:rows} = await api("GET","/api/nachkalkulation")); }
+
+    function line(x){
+      const c = calc(x, x.werte);
+      return el("button",{type:"button",className:"order calc",onclick:() => { openOrder = x.id; draw(); window.scrollTo(0,0); }},
+        el("span",{className:"nr",textContent:x.nr}), el("span",{className:"who"}, el("b",{textContent:x.kunde}), el("span",{className:"sub",textContent:about(x)})),
+        el("span",{className:"mid"}, el("span",{textContent:c.min ? `${clock(c.min)} gebraucht` : "Keine Stunden erfasst"}),
+          el("span",{className:"sub"}, c.hours == null ? "geplante Stunden fehlen" : `${planned(c.hours)} geplant` + (c.over ? ", " : ""), c.over ? el("b",{className:good(-c.over),textContent:`${clock(Math.abs(c.over))} ${c.over > 0 ? "mehr" : "weniger"}`}) : "")),
+        el("span",{className:"amounts"}, c.result == null ? el("span",{className:"sub",textContent:"noch offen"}) : el("b",{className:good(c.result),textContent:francs(c.result)}),
+          el("span",{className:"sub",textContent:c.amount == null ? "Offertbetrag fehlt" : `von ${chf(c.amount)}` + (c.percent == null ? "" : ` (${percentText(c)})`) + (c.result != null && c.early ? ", vorläufig" : "")})), icon("right"));
+    }
+
+    const search = el("input",{type:"search",placeholder:"Auftrag, Offerte, Kunde",ariaLabel:"Nachkalkulation durchsuchen",autocomplete:"off",oninput:() => drawList()});
+    const sort = select("Sortieren", [["nr","Neuste zuerst"],["ergebnis","Schlechtestes Ergebnis zuerst"],["kunde","Nach Kunde"]], "nr", () => drawList());
+    const tabs = el("nav",{className:"tabs",ariaLabel:"Welche Aufträge"}), list = el("div",{className:"stackwide"});
+    const head = [el("div",{className:"row"}, el("h1",{className:"grow",textContent:"Nachkalkulation"}), el("button",{type:"button",textContent:"Stundenansätze",onclick:() => editRates()})),
+      tabs, el("div",{className:"timefilter two"}, el("label",{className:"search"}, el("span",{}, icon("search")), search), sort), list];
+    function drawList(){
+      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const found = rows.filter(x => { const text = [x.nr, x.kunde, x.beschrieb, x.offerte, x.vorlage?.nr].join(" ").toLowerCase(); return words.every(w => text.includes(w)); });
+      const inTab = (x, t) => isClosed(x) === (t === "zu");
+      tabs.replaceChildren(...[["offen","Zu prüfen"],["zu","Abgeschlossen"]].map(([key,name]) => {
+        const b = el("button",{type:"button",onclick:() => { tab = key; drawList(); }}, name, el("span",{textContent:String(found.filter(x => inTab(x,key)).length)}));
+        if (key === tab) b.setAttribute("aria-current","true");
+        return b;
+      }));
+      const result = x => calc(x, x.werte).result ?? Infinity, newest = (a,b) => String(b.nr).localeCompare(String(a.nr),"de",{numeric:true});
+      const compare = {kunde:(a,b) => a.kunde.localeCompare(b.kunde,"de"), ergebnis:(a,b) => { const p = result(a), q = result(b); return p === q ? 0 : p - q; }}[sort.value];
+      const shown = found.filter(x => inTab(x,tab)).sort((a,b) => compare?.(a,b) || newest(a,b));
+      list.replaceChildren(...[rates.allgemein == null && !Object.keys(rates.stationen).length && el("div",{className:"similar"}, "Noch kein Stundenansatz eingetragen. Ohne ihn werden nur die Stunden verglichen.", el("button",{type:"button",textContent:"Jetzt eintragen",onclick:() => editRates()})),
+        shown.length ? el("div",{className:"rows"}, ...shown.map(line))
+          : el("p",{className:"empty",textContent: words.length ? "Kein Auftrag passt zur Suche." : tab === "zu" ? "Noch nichts abgeschlossen." : "Keine offenen Nachkalkulationen. Aufträge erscheinen hier, sobald sie fertig sind und einen Lagerort haben."})].filter(Boolean));
+    }
+
+    function drawOrder(x){
+      const closed = x.werte.abgeschlossen, w = {...x.werte}, view = el("div",{className:"stackwide"}), hints = el("div",{className:"stackwide"}), offer = x.vorlage?.auftraege.length ? null : x.vorlage;
+      const pair = (a, b, className) => el("div",{className:"pair " + (className || "")}, el("span",{textContent:a}), el("span",{textContent:b}));
+      const update = () => {
+        const c = calc(x, w);
+        view.replaceChildren(
+          el("div",{className:"card"}, el("h2",{textContent:"Stunden"}),
+            pair("Geplant", c.hours == null ? "fehlt" : planned(c.hours)), pair("Gebraucht", clock(c.min)),
+            c.over != null && pair(c.over > 0 ? "Mehr gebraucht" : c.over < 0 ? "Weniger gebraucht" : "Unterschied", clock(Math.abs(c.over)), "sum " + (c.over ? good(-c.over) : "")) || ""),
+          el("div",{className:"card"}, el("h2",{textContent:"Franken, ohne MWST"}),
+            pair("Offerte", c.amount == null ? "fehlt" : chf(c.amount)), pair("Arbeit", c.work == null ? "offen" : "− " + chf(c.work)),
+            pair("Material", typed(w.material) == null ? "nicht eingetragen" : "− " + chf(typed(w.material))), pair("Fremdarbeiten", typed(w.fremd) == null ? "nicht eingetragen" : "− " + chf(typed(w.fremd))),
+            pair(c.result != null && c.early ? "Ergebnis, vorläufig" : "Ergebnis", c.result == null ? "offen" : francs(c.result) + (c.percent == null ? "" : ` (${percentText(c)})`), "sum " + (c.result == null ? "" : good(c.result)))),
+          el("div",{className:"card"}, el("h2",{textContent:"Arbeit pro Station"}),
+            x.stationen.length ? table(["Station","Stunden","Ansatz CHF","Kosten CHF"], c.lines.map(s => el("tr",{}, cell(s.name + (s.art ? ` (${s.art})` : "")), cell(clock(s.minuten),"num" + (s.pruefen ? " late" : "")), cell(s.rate == null ? "–" : chf(s.rate),"num"), cell(s.cost == null ? "–" : chf(s.cost),"num"))), "work")
+              : el("p",{className:"muted",textContent:"Keine Stunden erfasst."})));
+        const used = c.amount != null && x.ab && Math.abs(x.ab.netto - c.amount) >= 0.01 && `In der Auftragsbestätigung ${x.ab.nr} stehen ${chf(x.ab.netto)} CHF ohne MWST, gerechnet wird mit ${chf(c.amount)}.`;
+        const all = [...c.missing, used].filter(Boolean);
+        hints.replaceChildren(all.length ? el("div",{className:"similar"}, el("ul",{}, ...all.map(textContent => el("li",{textContent})))) : "");
+      };
+      const field = (key, label, placeholder) => el("label",{}, label, el("input",{inputMode:"decimal",className:"num",autocomplete:"off",disabled:!!closed,value:w[key] ?? "",placeholder:placeholder || "",oninput:e => { w[key] = e.target.value; update(); }}));
+      const error = el("div",{className:"late",role:"alert"});
+      const save = async close => {
+        error.textContent = "";
+        try {
+          await api("PUT",`/api/orders/${x.id}/nachkalkulation`,{...w,abgeschlossen:close});
+          dirty = false; say(close ? `Nachkalkulation ${x.nr} abgeschlossen` : closed ? `Nachkalkulation ${x.nr} wieder geöffnet` : "Nachkalkulation gespeichert");
+          await load(); draw(); refresh();
+        } catch (e) { error.textContent = e.message; }
+      };
+      const f = el("form",{className:"card guard"}, el("h2",{textContent:"Angaben"}),
+        field("betrag","Offertbetrag CHF, ohne MWST", offer?.netto != null ? `${chf(offer.netto)} aus Offerte ${offer.nr}` : ""),
+        field("stunden","Geplante Stunden, z. B. 12.5", offer?.stunden != null ? `${offer.stunden} aus Offerte ${offer.nr}` : ""),
+        field("material","Material CHF, ohne MWST"), x.material && el("div",{className:"muted",textContent:"Erfasst: " + x.material}),
+        field("fremd","Fremdarbeiten CHF, ohne MWST"), x.extern.length > 0 && el("div",{className:"muted",textContent:"Ausser Haus: " + x.extern.join(", ")}),
+        el("label",{},"Bemerkung", el("textarea",{rows:3,maxLength:1000,disabled:!!closed,value:w.bemerkung || "",oninput:e => { w.bemerkung = e.target.value; }})),
+        closed && el("div",{className:"muted",textContent:`Abgeschlossen ${fmtTime(closed.zeit)} von ${closed.wer}, mit den Stundenansätzen von damals.`}), error,
+        el("div",{className:"row"}, ...(closed ? [el("button",{type:"button",textContent:"Wieder öffnen",onclick:() => save(false)})]
+          : [el("button",{className:"primary",textContent:"Speichern"}), el("button",{type:"button",onclick:() => save(true)}, icon("check"), "Abschliessen")])));
+      f.onsubmit = e => { e.preventDefault(); if (!closed) save(false); };
+      update();
+      return [
+        el("div",{className:"row"}, el("button",{type:"button",className:"back",onclick:() => { if (!leave()) return; openOrder = ""; draw(); }}, icon("left"), "Nachkalkulation"), el("span",{className:"grow"}),
+          el("button",{type:"button",textContent:"Auftrag öffnen",onclick:() => go("order",x.id)})),
+        el("div",{className:"title"}, el("div",{}, el("h1",{textContent:`${x.nr} · ${x.kunde}`}), el("div",{textContent:about(x)}))),
+        hints, el("div",{className:"timecols"}, view, f)];
+    }
+
+    // What one hour costs: one rate for everything, single stations may have their own.
+    function editRates(){
+      const field = (label, value) => el("input",{inputMode:"decimal",className:"num",ariaLabel:label,value:value ?? "",autocomplete:"off"});
+      const general = field("Stundenansatz allgemein", rates.allgemein), own = STATIONS.filter(([k]) => !OUTSIDE[k]).map(([k,name]) => [k, name, field("Stundenansatz " + name, rates.stationen[k])]);
+      const error = el("div",{className:"late",role:"alert"});
+      const show = () => own.forEach(([,,i]) => { i.placeholder = general.value; });
+      general.oninput = show; show();
+      const f = el("form",{}, el("div",{className:"muted",textContent:"Was eine Arbeitsstunde die Firma kostet, in CHF ohne MWST, mit Maschine und Gemeinkosten. Leere Stationen rechnen mit dem allgemeinen Ansatz. Abgeschlossene Nachkalkulationen ändern sich nicht."}),
+        el("label",{},"Allgemein CHF pro Stunde",general), el("b",{textContent:"Abweichend pro Station (freiwillig)"}),
+        el("div",{className:"grid"}, ...own.map(([,name,i]) => el("label",{},name,i))), error,
+        el("div",{className:"row"}, el("button",{className:"primary",textContent:"Stundenansätze speichern"}), el("button",{type:"button",textContent:"Abbrechen",onclick:() => d.close()})));
+      f.onsubmit = async e => {
+        e.preventDefault(); error.textContent = "";
+        try { await api("PUT","/api/ansaetze",{allgemein:general.value,stationen:Object.fromEntries(own.map(([k,,i]) => [k, i.value]))}); d.close(); say("Stundenansätze gespeichert"); await load(); draw(); }
+        catch (x) { error.textContent = x.message; }
+      };
+      const d = dialog("Stundenansätze", true, f);
+      general.focus();
+    }
+
+    function draw(){
+      const x = openOrder && rows.find(y => y.id === openOrder);
+      if (x) return box.replaceChildren(...drawOrder(x));
+      openOrder = "";
+      box.replaceChildren(...head); drawList();
+    }
+    await load();
+    page("nachkalkulation", "", box);
+    draw();
   }
 
   async function showLog(){
@@ -1004,7 +1154,7 @@ const VERSION = "2026-12-25.2";   // same value as in server.py
     document.getElementById("menu").append(...[nav("auftraege","list","Aufträge",() => go("list")),
       (office || books) && nav("offerten","offer","Offerten",() => showPapers("offer")), (office || books) && nav("bestaetigungen","check","Auftrags\u00adbestätigungen",() => showPapers("confirmation")), office && nav("kunden","person","Kunden",showCustomers),
       (office || books) && nav("material","box","Material",showMaterials),
-      (office || books) && nav("transport","truck","Transport",showTransport), (admin || books) && nav("zeiten","clock","Zeiten",showTimes),
+      (office || books) && nav("transport","truck","Transport",showTransport), (admin || books) && nav("zeiten","clock","Zeiten",showTimes), (office || books) && nav("nachkalkulation","calc","Nachkalkulation",() => showCalc()),
       ...(manage.length > 1 ? [el("details",{id:"verwaltung",open:!wide()}, el("summary",{className:"nav"}, icon("gear"), "Verwaltung", icon("down")), ...manage)] : manage)].filter(Boolean));
     document.getElementById("account").append(
       el("button",{type:"button",className:"nav",onclick:() => changePassword(false)}, icon("key"), "Passwort ändern"),

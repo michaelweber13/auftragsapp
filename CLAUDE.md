@@ -17,7 +17,7 @@ Ich bin kein Programmierer: Änderungen kurz und verständlich erklären.
 - `ANLEITUNG.md` – Anleitung für Benutzer. Bei Änderungen am Verhalten mit nachführen.
 - `Caddyfile` – Beispiel für HTTPS mit Caddy.
 
-Datenbank-Tabellen: `users` (`station` = Standard, `stations` = feste Stationen bei `locked`), `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung), `offers` (Offerten), `confirmations` (Auftragsbestätigungen), `settings` (Einstellungen als JSON: `automatik`, `etikett`, `automatik_stand`), `materials` (Materialverzeichnis, alles als JSON in `data`), `customers` (Name, Adresse, `kontakte` als JSON-Liste; wird beim Speichern eines Auftrags nachgeführt; im Auftrag steht die Kontaktperson in `telefon`).
+Datenbank-Tabellen: `users` (`station` = Standard, `stations` = feste Stationen bei `locked`), `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung), `offers` (Offerten), `confirmations` (Auftragsbestätigungen), `settings` (Einstellungen als JSON: `automatik`, `etikett`, `ansaetze`, `automatik_stand`), `materials` (Materialverzeichnis, alles als JSON in `data`), `customers` (Name, Adresse, `kontakte` als JSON-Liste; wird beim Speichern eines Auftrags nachgeführt; im Auftrag steht die Kontaktperson in `telefon`).
 Material von Scheren/Sägen steht im Auftrag unter `material`.
 Zeitpunkte überall in Sekunden seit 1970 speichern (`time.time()`, mit Nachkommastellen), nie in Millisekunden; die Oberfläche rechnet erst beim Anzeigen um (`fmtTime`, `nowSeconds` in app.js).
 Ältere Aufträge rechnet `unify_timestamps()` bei jedem Start um, falls noch Millisekunden vorkommen (vorher Backup `vor-umstellung-….db`, wird nie automatisch gelöscht). Alte Protokolleinträge behalten die Millisekunden, das Protokoll ist unveränderlich.
@@ -46,6 +46,10 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 - Auftragsbestätigungen (AB): Tabelle `confirmations`, Aufbau wie Offerten (gemeinsames Formular `showPapers`, Unterschiede in `PAPERS`; Server `clean_document`),
   dazu `liefertermin`, `lieferart`, `auftrag`, `offerte` (Nummern als Text), ohne Status; `erstellt` in Sekunden. Nummer 26-AB001, ein Nummernkreis für alle.
   Admin, Büro und Buchhaltung schreiben; aus Auftrag (Preise aus dessen Offerte), aus Offerte oder leer. Speichert die Buchhaltung, bleibt die Kundenliste unverändert
+- Nachkalkulation (`calculations`, `save_calculation` in server.py, `showCalc` in server-client.js): Admin, Büro, Buchhaltung; nur fertige Aufträge, alles ohne MWST, keine Mitarbeiternamen.
+  Von Hand Eingetragenes im Auftrag unter `nachkalkulation` = {betrag, stunden, material, fremd, bemerkung, abgeschlossen}, null = nicht eingetragen (bei betrag/stunden: aus der Offerte);
+  geplante Stunden in der Offerte `stunden` (nie drucken), sonst Summe der Positionen mit Einheit Std/h. Gilt eine Offerte für mehrere Aufträge, wird kein Betrag vorgegeben.
+  Kosten pro Stunde in den Einstellungen `ansaetze` = {allgemein, stationen}; «Abschliessen» friert sie im Auftrag ein. Die Werkstatt bekommt nichts davon (`visible_order`)
 - Materialverzeichnis (Menü «Material», `showMaterials`, Tabelle `materials`): bezeichnung, gruppe, lieferant, artikelnr, preis (null = ohne Preis, exkl. MWST), einheit, stand (Tag des Preises), bemerkung;
   Admin/Büro schreiben, Buchhaltung liest, Werkstatt sieht nichts. Gleiche Bezeichnung nur einmal pro Lieferant. Abgleich mit stürmsfs gewünscht (Shop mit Login), Weg noch offen;
   Artikelnummer + Lieferant sind dafür der Schlüssel. Nicht zu verwechseln mit `material` im Auftrag (verwendetes Material bei Scheren/Sägen)

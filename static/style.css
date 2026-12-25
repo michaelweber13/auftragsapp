@@ -226,6 +226,16 @@ tr.click:hover td{background:var(--soft)}
 details.card>.pair:first-of-type{margin-top:12px!important}
 .needed{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-top:6px}
 .needed label{flex-direction:row;align-items:center;gap:8px;font-size:16px;color:var(--fg)}.needed input{width:92px;font-size:22px;font-weight:700;min-height:54px;text-align:right}
+/* Recalculation */
+.order.calc{grid-template-columns:minmax(36px,auto) minmax(0,1.1fr) minmax(0,1.2fr) 200px 18px}
+.amounts{text-align:right;font-variant-numeric:tabular-nums}.amounts b{display:block;font-size:18px}
+.timefilter.two{grid-template-columns:minmax(0,1fr) auto}
+.pair.sum{font-weight:700;font-size:18px}.pair.sum>:first-child{color:inherit}
+.nachkalkulation .card>.pair{margin-top:-12px!important}.nachkalkulation .card>h2+.pair{margin-top:0!important}
+.similar ul{margin:0;padding-left:18px}
+.work th:nth-child(n+2){text-align:right}
+.planned{max-width:380px}
+.timecols>form .row button{padding-inline:11px}
 .facts{display:flex;flex-wrap:wrap;gap:6px 24px}
 table.lines td{vertical-align:top}
 table.lines textarea{min-width:220px}
@@ -302,6 +312,8 @@ video{width:100%;border-radius:6px;background:#000}
   .contact{grid-template-columns:1fr 1fr auto}
   .timefilter{grid-template-columns:1fr 1fr}
   .order.time{grid-template-columns:auto minmax(0,1fr) auto}.order.time .date{display:none}.order.time .hours{grid-column:3;grid-row:1;align-self:start}
+  .order.calc{grid-template-columns:auto minmax(0,1fr)}.order.calc .amounts{grid-column:1/-1;text-align:left}.order.calc .amounts>*{display:inline}.order.calc .amounts>:first-child{margin-right:8px}
+  .timefilter.two{grid-template-columns:minmax(0,1fr)}.work{font-size:14px}.work th,.work td{padding-inline:2px}.work th{font-size:12px}
   .withsum{padding-right:15px}
   .bestaetigungen .row>h1{flex:1 0 100%;font-size:24px}
   .timetitle{flex-wrap:nowrap}.sumbig b{font-size:24px}.sumbig:not(.small) .sub{display:none}
