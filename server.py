@@ -60,7 +60,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-25.7"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-25.10"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 # Price list of materials ("Material" in the menu); same values in static/server-client.js.
 MATERIAL_GROUPS = [*MATERIAL_TYPES, "Schrauben/Normteile", "Verbrauchsmaterial", "Anderes"]
@@ -1750,7 +1750,10 @@ class Handler(BaseHTTPRequestHandler):
             raise Fail(404, "Unbekannte Adresse.")
 
         if path.startswith("/api/users") and user["role"] != "admin":
-            raise Fail(403, "Benutzer verwaltet nur der Admin.")
+            if user["role"] != "buchhaltung" or path != "/api/users":
+                raise Fail(403, "Bestehende Benutzer ändert nur der Admin." if user["role"] == "buchhaltung" else "Benutzer verwalten nur Admin und Buchhaltung.")
+            if method == "POST" and body.get("role") == "admin":   # otherwise accounting could give itself all rights
+                raise Fail(403, "Einen Admin kann nur ein Admin anlegen.")
         if not path.startswith("/api/users") and not (path == "/api/customers" and method == "GET" and user["role"] == "buchhaltung"):
             need_office()   # accounting only reads the customers, for the order confirmations
         if path == "/api/customers" and method == "GET":
