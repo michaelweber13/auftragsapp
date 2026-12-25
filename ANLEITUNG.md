@@ -5,7 +5,7 @@ Alle Befehle im Ordner `auftragsapp` ausführen.
 
 ## So ist die App aufgebaut
 - **Am PC** steht das Menü links: Aufträge, Offerten, Auftragsbestätigungen, Kunden, Material, Transport, Zeiten, Nachkalkulation und «Verwaltung» (Benutzer, Einstellungen,
-  Protokoll, Gelöschte Aufträge). Jede Person sieht nur, was ihre Rolle erlaubt. Unten im Menü: Hell/Dunkel, Passwort, Abmelden.
+  Protokoll, Störungen, Gelöschte Aufträge). Jede Person sieht nur, was ihre Rolle erlaubt. Unten im Menü: Hell/Dunkel, Passwort, Abmelden.
 - **Am Handy** ist unten eine Leiste mit «Aufträge», «Scannen» und «Mehr» (das ganze Menü).
 - **Aufträge** hat vier Listen: Laufend, Ausser Haus, Fertig im Lager, Archiv. Die laufenden sind nach Termin gruppiert:
   Überfällig, Diese und nächste Woche, Später. Express steht in jeder Gruppe zuoberst. Fehlt nach der letzten Station der Lagerort, steht der Auftrag ganz oben.
@@ -73,6 +73,7 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 | Buchen (Start, Pause, Fertig) | ja | ja | ja | nein |
 | Erfassen, ändern, löschen | ja | ja | nein | nein |
 | Protokoll ansehen | ja | nein | nein | nein |
+| Störungen (Server, Backup) sehen | ja | nein | nein | nein |
 | Offerten schreiben | ja | ja | nein | nein (nur ansehen) |
 | Auftragsbestätigungen schreiben | ja | ja | nein | ja |
 | Materialverzeichnis führen | ja | ja | nein | nein (nur ansehen) |
@@ -233,6 +234,8 @@ der Offerte. Alle Beträge sind ohne MWST. Aufträge erscheinen unter «Zu prüf
 - Jeden Tag automatisch nach `daten/backups/`, 30 Tage lang. Jedes Backup wird nach dem Erstellen geprüft.
 - **Zweiter Ort (wichtig, falls der Server ausfällt):**
   `python3 server.py start ... --backup-kopie /pfad/zum/netzlaufwerk`
+  Auch die Kopie wird geprüft. Ist der zweite Ort nicht erreichbar, versucht es der Server jede Stunde wieder und holt die heutige Kopie nach.
+- Schlägt ein Backup fehl, sieht der Admin in der App eine rote Meldung (siehe «Störungen»).
 - Probe: `python3 server.py pruefen`
 - Wiederherstellen (Server vorher stoppen):
   `python3 server.py wiederherstellen daten/backups/auftraege-JJJJ-MM-TT.db`
@@ -246,6 +249,17 @@ Backups enthalten Kundendaten und Passwort-Prüfwerte: nur geschützt ablegen.
 ## 6. Protokoll
 Jede Anmeldung und Änderung wird mit Zeit und Login festgehalten und lässt sich in der App nicht
 ändern. Ansehen und herunterladen kann es nur der Admin. Wer Zugriff auf den Server selbst hat, kann die Datenbankdatei trotzdem verändern.
+
+## 7. Störungen
+Geht etwas schief, sieht der **Admin** auf jeder Seite oben eine rote Meldung, spätestens nach einer Minute. «Ansehen» oder «Verwaltung» →
+«Störungen» zeigt die Einzelheiten, dazu wann das letzte Backup und die letzte Kopie am zweiten Ort gemacht wurden. Gemeldet werden:
+- **Backup fehlgeschlagen**, Kopie am zweiten Ort nicht möglich oder Backup hängt. Diese Meldungen verschwinden erst, wenn es wieder klappt.
+- **Server nicht normal beendet:** Absturz, Stromausfall, PC ausgeschaltet oder das Fenster einfach geschlossen. Die Meldung erscheint nach dem
+  nächsten Start, mit der Zeit, bis zu der er lief. Den Server darum immer mit `Ctrl` + `C` beenden, sonst kommt sie jedes Mal.
+- **Fehler in der App** («Serverfehler») und Probleme mit der automatischen Pause.
+
+«Als erledigt markieren» räumt gelesene Meldungen weg. Alles steht weiterhin in `daten/fehler.log` (ältere Fehler in `fehler.alt.log`); diese Datei
+hilft bei der Fehlersuche. Solange der Server aus ist, kann er nichts melden: Dann zeigt die App «Keine Verbindung zum Server».
 
 ## Vor dem echten Einsatz
 - Jemand mit IT-Kenntnissen soll Installation, Firewall, Updates und Backups prüfen.
