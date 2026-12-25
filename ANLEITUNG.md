@@ -88,7 +88,8 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 | Einstellungen (Pause, Feierabend, Etikett) | ja | nein | nein | nein |
 
 Passwort des Admins vergessen: `python3 server.py passwort admin`.
-Eine Anmeldung gilt 12 Stunden. Nach 5 Fehlversuchen ist ein Name 15 Minuten gesperrt.
+Eine Anmeldung gilt 12 Stunden. Nach 5 Fehlversuchen ist ein Name 15 Minuten gesperrt,
+auch wenn der Server dazwischen neu startet. Ein neues Passwort hebt die Sperre sofort auf.
 
 ## Zeiterfassung
 Dafür stellt der Admin beim Benutzer «Scan: Start, dann Fertig» ein. «Pause» und «Weiter» gibt es beim Auftrag.
