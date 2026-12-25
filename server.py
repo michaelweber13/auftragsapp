@@ -1818,7 +1818,10 @@ class Handler(BaseHTTPRequestHandler):
             raise Fail(404, "Unbekannte Adresse.")
 
         if path.startswith("/api/users") and user["role"] != "admin":
-            raise Fail(403, "Benutzer verwaltet nur der Admin.")
+            if user["role"] != "buchhaltung" or path != "/api/users":
+                raise Fail(403, "Bestehende Benutzer ändert nur der Admin." if user["role"] == "buchhaltung" else "Benutzer verwalten nur Admin und Buchhaltung.")
+            if method == "POST" and body.get("role") == "admin":   # otherwise accounting could give itself all rights
+                raise Fail(403, "Einen Admin kann nur ein Admin anlegen.")
         if not path.startswith("/api/users") and not (path == "/api/customers" and method == "GET" and user["role"] == "buchhaltung"):
             need_office()   # accounting only reads the customers, for the order confirmations
         if path == "/api/customers" and method == "GET":
