@@ -1,5 +1,5 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-23.8";   // same value as in server.py
+const VERSION = "2026-12-25.2";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -351,6 +351,60 @@ const VERSION = "2026-12-23.8";   // same value as in server.py
     draw(); d_focus(search);
   }
 
+
+  // ---- price list of materials: office keeps it, accounting reads it ----
+  const MATERIAL_GROUPS = ["Stahl","CNS","Alu","Schrauben/Normteile","Verbrauchsmaterial","Anderes"], MATERIAL_UNITS = ["kg","100 kg","t","m","m²","Stk","Tafel","Stange","Liter"];
+  // Prices per kg may have more than two decimals.
+  const priceText = n => n == null ? "" : n.toLocaleString("de-CH",{minimumFractionDigits:2,maximumFractionDigits:4});
+  async function showMaterials(){
+    const readOnly = me.role === "buchhaltung";
+    let rows = await api("GET","/api/materials");
+    const search = el("input",{type:"search",className:"grow",placeholder:"Material, Artikelnummer oder Lieferant suchen",ariaLabel:"Material suchen",autocomplete:"off"});
+    const group = select("Materialgruppe", [["","Alle Gruppen"], ...MATERIAL_GROUPS.map(g => [g,g])], "", () => draw());
+    const box = el("div",{className:"card flat"});
+    const load = async () => { rows = await api("GET","/api/materials"); draw(); };
+    function draw(){
+      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const found = rows.filter(m => (!group.value || m.gruppe === group.value) && words.every(w => [m.bezeichnung, m.artikelnr, m.lieferant, m.gruppe, m.bemerkung].join(" ").toLowerCase().includes(w)));
+      box.replaceChildren(found.length ? table(["Material","Preis CHF","Preis vom","Lieferant","Artikelnummer","Gruppe"], found.map(m => {
+        const open = readOnly ? {} : {className:"click",tabIndex:0,onclick:() => edit(m),onkeydown:e => { if (e.key === "Enter") edit(m); }};
+        return el("tr",open, el("td",{}, el("b",{textContent:m.bezeichnung}), m.bemerkung && el("div",{className:"muted",textContent:m.bemerkung})),
+          cell(m.preis == null ? "ohne Preis" : `${priceText(m.preis)} / ${m.einheit}`, "price"), cell(fmtDate(m.stand)), cell(m.lieferant), cell(m.artikelnr), cell(m.gruppe));
+      })) : el("p",{className:"muted",textContent:rows.length ? "Kein Material passt zur Suche." : "Noch kein Material erfasst."}));
+    }
+    function edit(m){
+      const text = (key, props) => el("input",{value:m?.[key] || "",autocomplete:"off",...props});
+      const bezeichnung = text("bezeichnung",{maxLength:200,required:true,placeholder:"z. B. Blech S235 3 mm"}), artikelnr = text("artikelnr",{maxLength:60}), lieferant = text("lieferant",{maxLength:100});
+      lieferant.setAttribute("list","material-lieferanten");
+      const gruppe = select("Gruppe", MATERIAL_GROUPS.map(g => [g,g]), m?.gruppe || group.value || "Stahl"), einheit = select("Einheit", MATERIAL_UNITS.map(u => [u,u]), m?.einheit || "kg");
+      const preis = el("input",{value:priceText(m?.preis),inputMode:"decimal",className:"num",autocomplete:"off"}), stand = el("input",{type:"date",value:m?.stand || today()});
+      const bemerkung = el("textarea",{rows:2,maxLength:500,value:m?.bemerkung || ""});
+      preis.oninput = () => { stand.value = today(); };   // a new price is from today unless another day is chosen
+      const error = el("div",{className:"late",role:"alert"});
+      const send = async (method, body, done) => {
+        error.textContent = "";
+        try { await api(method, "/api/materials" + (m ? "/" + m.id : ""), body); d.close(); say(done); await load(); } catch (x) { error.textContent = x.message; }
+      };
+      const remove = m && el("button",{type:"button",textContent:"Löschen",onclick:() => {
+        if (remove.dataset.sure) return send("DELETE", {}, "Material gelöscht");
+        remove.dataset.sure = "1"; remove.textContent = "Wirklich löschen?";
+      }});
+      const f = el("form",{className:"stack"}, el("label",{},"Bezeichnung",bezeichnung),
+        el("div",{className:"grid"}, el("label",{},"Gruppe",gruppe), el("label",{},"Lieferant",lieferant), el("label",{},"Artikelnummer",artikelnr)),
+        el("div",{className:"grid"}, el("label",{},"Preis CHF exkl. MWST",preis), el("label",{},"pro",einheit), el("label",{},"Preis vom",stand)),
+        el("label",{},"Bemerkung",bemerkung), el("datalist",{id:"material-lieferanten"}, ...[...new Set(rows.map(r => r.lieferant).filter(Boolean))].map(value => el("option",{value}))),
+        error, el("div",{className:"row"}, el("button",{className:"primary",textContent:"Speichern"}), remove));
+      f.onsubmit = e => {
+        e.preventDefault();
+        send(m ? "PATCH" : "POST", {bezeichnung:bezeichnung.value,gruppe:gruppe.value,artikelnr:artikelnr.value,lieferant:lieferant.value,preis:preis.value,einheit:einheit.value,stand:stand.value,bemerkung:bemerkung.value}, "Material gespeichert");
+      };
+      const d = dialog(m ? "Material ändern" : "Neues Material", true, f);
+    }
+    search.oninput = draw;
+    page("material", "", el("div",{className:"row"}, el("h1",{className:"grow",textContent:"Material"}), !readOnly && el("button",{type:"button",className:"primary",onclick:() => edit(null)}, icon("plus"), "Neues Material")),
+      el("div",{className:"row"}, search, group), box);
+    draw(); d_focus(search);
+  }
 
   async function delivered(o, yes){
     try { await write("POST",`/api/orders/${o.id}/delivered`,{ausgeliefert:yes}); say(yes ? `Auftrag ${o.nr} ${o.lieferart === "Abholung" ? "abgeholt" : "ausgeliefert"} und im Archiv` : "Auslieferung zurückgenommen"); } catch {}
@@ -949,6 +1003,7 @@ const VERSION = "2026-12-23.8";   // same value as in server.py
     const manage = [admin && nav("benutzer","person","Benutzer",showUsers), admin && nav("einstellungen","gear","Einstellungen",showSettings), admin && nav("protokoll","log","Protokoll",showLog), office && nav("geloescht","trash","Gelöschte Aufträge",showDeleted)].filter(Boolean);
     document.getElementById("menu").append(...[nav("auftraege","list","Aufträge",() => go("list")),
       (office || books) && nav("offerten","offer","Offerten",() => showPapers("offer")), (office || books) && nav("bestaetigungen","check","Auftrags\u00adbestätigungen",() => showPapers("confirmation")), office && nav("kunden","person","Kunden",showCustomers),
+      (office || books) && nav("material","box","Material",showMaterials),
       (office || books) && nav("transport","truck","Transport",showTransport), (admin || books) && nav("zeiten","clock","Zeiten",showTimes),
       ...(manage.length > 1 ? [el("details",{id:"verwaltung",open:!wide()}, el("summary",{className:"nav"}, icon("gear"), "Verwaltung", icon("down")), ...manage)] : manage)].filter(Boolean));
     document.getElementById("account").append(
