@@ -4,7 +4,7 @@ Braucht nur Python 3.10 oder neuer. Unter Windows `python` statt `python3` schre
 Alle Befehle im Ordner `auftragsapp` ausführen.
 
 ## So ist die App aufgebaut
-- **Am PC** steht das Menü links: Aufträge, Offerten, Auftragsbestätigungen, Kunden, Material, Transport, Zeiten, Nachkalkulation und «Verwaltung» (Benutzer, Einstellungen,
+- **Am PC** steht das Menü links: Aufträge, Offerten, Auftragsbestätigungen, Kunden, Material, Transport, Zeiten, Nachkalkulation, Stundenansätze und «Verwaltung» (Benutzer, Einstellungen,
   Protokoll, Störungen, Gelöschte Aufträge). Jede Person sieht nur, was ihre Rolle erlaubt. Unten im Menü: Hell/Dunkel, Passwort, Abmelden.
 - **Am Handy** ist unten eine Leiste mit «Aufträge», «Scannen» und «Mehr» (das ganze Menü).
 - **Aufträge** hat vier Listen: Laufend, Ausser Haus, Fertig im Lager, Archiv. Die laufenden sind nach Termin gruppiert:
@@ -80,7 +80,8 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 | Material löschen | ja | ja | nein | nein |
 | Zeiten ansehen | ja (alle) | nein | nein | ja (nur fertige Aufträge) |
 | Zeiten korrigieren | ja | nein | nein | ja |
-| Nachkalkulation und Stundenansätze | ja | ja | nein | ja |
+| Nachkalkulation | ja | ja | nein | ja |
+| Stundenansätze pro Arbeiter und Maschine | ja | nein (nur ansehen) | nein | ja |
 | Transportplan und «Ausser Haus» ansehen | ja | ja | nein | ja |
 | Transport planen, Reihenfolge ändern | ja | ja | nein | nein (nur ansehen) |
 | Zum Verzinker oder Beschichter schicken, zurückmelden | ja | ja | ja (mit dieser Station) | nein (nur ansehen) |
@@ -125,8 +126,10 @@ endet sie, und die Station steht auf «Pausiert» und kann mit «Weiter» fortge
 Menü **«Nachkalkulation»** (Admin, Büro und Buchhaltung): vergleicht bei jedem fertigen Auftrag die gebrauchten Stunden und die Kosten mit
 der Offerte. Alle Beträge sind ohne MWST. Aufträge erscheinen unter «Zu prüfen», sobald sie fertig sind und einen Lagerort haben.
 
-1. **Einmalig «Stundenansätze» eintragen:** was eine Arbeitsstunde die Firma kostet, allgemein und wenn nötig abweichend pro Station.
-   Ohne Ansatz werden nur die Stunden verglichen.
+1. **Einmalig Menü «Stundenansätze»** (Admin und Buchhaltung, das Büro kann sie ansehen): was eine Stunde die Firma kostet, pro Arbeiter und pro Maschine.
+   Eine Stunde kostet Arbeiter + Maschine, z. B. 85 + 75 = 160 CHF. Wer keinen eigenen Ansatz hat, zählt mit «Alle ohne eigenen Ansatz».
+   Bei Kanten, Schweissen, Entgraten und Walzen gilt der Ansatz der im Auftrag angekreuzten Maschine (z. B. K250), sonst jener der Station.
+   Wer wie lange woran gearbeitet hat, nimmt die App aus der Zeiterfassung. Ohne Ansatz werden nur die Stunden verglichen.
 2. **Beim Schreiben der Offerte** unten «Geplante Stunden» eintragen. Sie sind nur intern und werden nicht gedruckt. Leer lassen, wenn die
    Stunden als Positionen mit der Einheit «Std» oder «h» in der Offerte stehen, dann zählt die App diese zusammen.
 3. **Auftrag anklicken:** Offertbetrag, geplante und gebrauchte Stunden stehen schon da. Materialkosten rechnet die App selber aus, wenn sie
@@ -155,7 +158,7 @@ speichert beides beim Auftrag. Jedes Material auf eine eigene Zeile, Stahl, CNS 
   Eingetragene Werte gehen immer vor.
 - Gehören mehrere Aufträge zur selben Offerte, trägt man bei jedem seinen Anteil ein, damit nicht jeder mit dem ganzen Betrag rechnet.
 - Gelbe Hinweise zeigen, was fehlt: Stationen ohne erfasste Zeit, Zeiten über 12 Stunden oder ein anderer Betrag in der Auftragsbestätigung.
-- Es stehen nur Stunden pro Station da, keine Namen. Wer wie lange gearbeitet hat, sehen weiterhin nur Admin und Buchhaltung unter «Zeiten».
+- Admin, Büro und Buchhaltung sehen beim Auftrag, wer wie lange woran gearbeitet hat und was es kostet. Die Werkstatt sieht nichts davon.
 - Änderungen an Nachkalkulation und Stundenansätzen kommen ins Protokoll.
 
 ## Auftragsnummer, Scannen, Lagerung
