@@ -77,6 +77,7 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 - Notizen pro Auftrag (`notizen`, nur anhängen), jede Rolle kann eine Notiz hinzufügen
 - Ausgeliefert (`ausgeliefert` = {zeit, wer}) bringt den Auftrag ins Archiv; Transportplanung pro Auftrag in `transport` = {datum, bemerkung, pos} (`pos` = Reihenfolge am Tag, Buchhaltung nur lesen)
 - Rollen: Admin, Büro, Werkstatt, Buchhaltung (Rechte-Tabelle in `ANLEITUNG.md`, Abschnitt 4)
+- Benutzer: Die Buchhaltung legt neue an (von Michael gewünscht), aber nie einen Admin; bestehende ändert nur der Admin
 - Auftragsnummer fortlaufend automatisch (höchste + 1), nicht änderbar
 - Zeiterfassung: Start, Pause, Weiter, Fertig; Zeit zählt für die Person, die gestartet/fortgesetzt hat
 - Zeiten korrigieren (von Michael gewünscht): nur die gebrauchte Zeit eingeben, keine Uhrzeiten. Steht in `times.dauer` (Sekunden, sonst NULL), `start`/`stop` bleiben wie gestoppt;

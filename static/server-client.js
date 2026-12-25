@@ -1,5 +1,5 @@
 // Connects the app to the own server: login, data, user management, log and camera.
-const VERSION = "2026-12-25.9";   // same value as in server.py
+const VERSION = "2026-12-25.10";   // same value as in server.py
 (() => {
   const el = (tag, props, ...kids) => { const {selected, ...rest} = props || {}; const e = Object.assign(document.createElement(tag), rest); if (selected) e.selected = true; e.append(...kids.filter(Boolean)); return e; };
   const ROLE = {admin:"Admin", buero:"Büro", werkstatt:"Werkstatt", buchhaltung:"Buchhaltung"};
@@ -100,7 +100,9 @@ const VERSION = "2026-12-25.9";   // same value as in server.py
   const offerRanges = (u, users) => [[0,"Bei der ersten Offerte zuteilen"], ...[1,2,3,4,5,6,7,8,9].filter(k => !users.some(x => x !== u && x.offertenkreis === k))
     .map(k => [k, `${today().slice(2,4)}-${k}000, ${today().slice(2,4)}-${k}001 …`])];
 
+  // Accounting adds users (except admins) and sees the list; only the admin changes existing users.
   async function showUsers(){
+    const admin = me.role === "admin", roles = Object.entries(ROLE).filter(([k]) => admin || k !== "admin");
     const users = await api("GET","/api/users");
     const error = el("div",{className:"late",role:"alert"});
     const send = async (method, path, body) => {
@@ -109,18 +111,21 @@ const VERSION = "2026-12-25.9";   // same value as in server.py
     };
     const name = el("input",{placeholder:"Name",required:true,ariaLabel:"Name",autocomplete:"off"});
     const password = el("input",{type:"password",placeholder:"Passwort (mind. 10 Zeichen)",required:true,ariaLabel:"Passwort",autocomplete:"new-password"});
-    const role = select("Rolle", Object.entries(ROLE), "werkstatt");
+    const role = select("Rolle", roles, "werkstatt");
     const station = select("Station", stations(), "");
     const [lock, lockLabel] = fixed(false);
     const scan = select("Beim Scannen", SCAN, "2");
     const add = el("form",{className:"userform"}, name, password, role, station, scan, lockLabel, el("button",{className:"primary",textContent:"Benutzer anlegen"}));
     add.onsubmit = e => { e.preventDefault(); send("POST","/api/users",{name:name.value,password:password.value,role:role.value,station:station.value,locked:lock.checked,scanmode:scan.value}); };
-    page("benutzer", "Benutzer", el("details",{className:"card"}, el("summary",{}, "Neuer Benutzer", icon("plus")), add), error, el("div",{className:"rows"}, ...users.map(u => {
+    page("benutzer", "Benutzer", el("details",{className:"card"}, el("summary",{}, "Neuer Benutzer", icon("plus")), add), error,
+      !admin && el("p",{className:"muted",textContent:"Rolle, Stationen und Passwort bestehender Benutzer ändert nur der Admin."}), el("div",{className:"rows"}, ...users.map(u => {
+      const head = [el("b",{textContent:u.name + (u.active ? "" : " (gesperrt)")}), el("span",{textContent:ROLE[u.role]}), el("span",{className:"muted",textContent:stationSummary(u)})];
+      if (!admin) return el("div",{className:"fold readonly"}, ...head);
       const own = u.login === me.login, patch = body => send("PATCH","/api/users/"+u.id, body);
       const editor = stationEditor(u, patch);
       const where = el("button",{type:"button",textContent:"Stationen ändern",onclick:() => { editor.hidden = !editor.hidden; }});
       const pw = el("input",{type:"password",placeholder:"Neues Passwort",ariaLabel:"Neues Passwort für " + u.name,autocomplete:"new-password"});
-      const d = el("details",{className:"fold",open:openUser === u.id}, el("summary",{}, el("b",{textContent:u.name + (u.active ? "" : " (gesperrt)")}), el("span",{textContent:ROLE[u.role]}), el("span",{className:"muted",textContent:stationSummary(u)}), icon("down")),
+      const d = el("details",{className:"fold",open:openUser === u.id}, el("summary",{}, ...head, icon("down")),
         el("div",{className:"stack"}, el("div",{className:"grid"},
           !own && el("label",{}, "Rolle", select("Rolle von " + u.name, Object.entries(ROLE), u.role, e => patch({role:e.target.value}))),
           el("label",{}, "Beim Scannen", select("Beim Scannen für " + u.name, SCAN, u.scanmode, e => patch({scanmode:e.target.value}))),
@@ -1231,7 +1236,7 @@ const VERSION = "2026-12-25.9";   // same value as in server.py
     // A page asks before it throws away typed input; "key" marks the open page in the menu.
     const nav = (key, symbol, text, open) => { const b = el("button",{type:"button",className:"nav",onclick:async () => { if (!leave()) return; try { await open(); } catch (x) { say(x.message); } }}, icon(symbol), text); b.dataset.nav = key; return b; };
     const admin = me.role === "admin", books = me.role === "buchhaltung";
-    const manage = [admin && nav("benutzer","person","Benutzer",showUsers), admin && nav("einstellungen","gear","Einstellungen",showSettings), admin && nav("protokoll","log","Protokoll",showLog), admin && nav("stoerungen","alert","Störungen",showTrouble), office && nav("geloescht","trash","Gelöschte Aufträge",showDeleted)].filter(Boolean);
+    const manage = [(admin || books) && nav("benutzer","person","Benutzer",showUsers), admin && nav("einstellungen","gear","Einstellungen",showSettings), admin && nav("protokoll","log","Protokoll",showLog), admin && nav("stoerungen","alert","Störungen",showTrouble), office && nav("geloescht","trash","Gelöschte Aufträge",showDeleted)].filter(Boolean);
     document.getElementById("menu").append(...[nav("auftraege","list","Aufträge",() => go("list")),
       (office || books) && nav("offerten","offer","Offerten",() => showPapers("offer")), (office || books) && nav("bestaetigungen","check","Auftrags\u00adbestätigungen",() => showPapers("confirmation")), office && nav("kunden","person","Kunden",showCustomers),
       (office || books) && nav("material","box","Material",showMaterials),
