@@ -61,7 +61,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-25.10"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-25.12"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 # Price list of materials ("Material" in the menu); same values in static/server-client.js.
 MATERIAL_GROUPS = [*MATERIAL_TYPES, "Schrauben/Normteile", "Verbrauchsmaterial", "Anderes"]
@@ -206,7 +206,8 @@ SETTINGS = {
     "automatik": {"aktiv": False, "weiter": True, "feierabend": ["17:00"] * 5 + ["", ""],
                   "pausen": [{"von": "09:00", "bis": "09:15", "tage": [0, 1, 2, 3, 4]}, {"von": "12:00", "bis": "13:00", "tage": [0, 1, 2, 3, 4]}]},
     "etikett": {"breite": 62, "hoehe": 100},   # label size in mm
-    "ansaetze": {"allgemein": None, "stationen": {}},   # cost of one hour in CHF for the recalculation; a station without its own uses the general one
+    # Cost of one hour in CHF for the recalculation: person + machine. "allgemein" is for people without a rate of their own.
+    "ansaetze": {"allgemein": None, "arbeiter": {}, "maschinen": {}},
     "automatik_stand": None,                   # breaks and closing times up to this moment are done
 }
 
@@ -742,14 +743,70 @@ HOUR_UNITS = ["h", "std", "std.", "stunde", "stunden"]
 CALC_FIELDS = {"betrag": "Offertbetrag", "material": "Material", "fremd": "Fremdarbeiten"}
 
 
-def clean_rates(body):
-    """Cost of one hour in CHF, in general and for single stations."""
+def machines():
+    """What an hour can be spent on: every station of our own, and its machines where the order names one, as (key, station, name)."""
+    return [(k + (f":{art}" if art else ""), k, art) for k in STATIONS if k not in OUTSIDE for art in ["", *(STATION_OPTIONS[k][1] if k in STATION_OPTIONS else [])]]
+
+
+def hour_rates(con):
+    """The rates as they are now. Before, a station had one rate for person and machine together; the machine gets what is above the general rate."""
+    rates = get_setting(con, "ansaetze")
+    if "stationen" in rates:
+        rates = {"allgemein": rates["allgemein"], "arbeiter": {}, "maschinen": {k: max(0, round(v - (rates["allgemein"] or 0), 4)) for k, v in rates["stationen"].items()}}
+    return rates
+
+
+def rate_people(con):
+    """Everybody who books times, and everybody who has done so: [{"name", "rolle", "aktiv"}]."""
+    people = {r["name"]: {"name": r["name"], "rolle": r["role"], "aktiv": bool(r["active"])} for r in con.execute("SELECT name,role,active FROM users")}
+    booked = {r["name"] for r in con.execute("SELECT DISTINCT name FROM times")}
+    for name in booked - people.keys():
+        people[name] = {"name": name, "rolle": "", "aktiv": False}
+    shown = [p for p in people.values() if p["name"] in booked or (p["aktiv"] and p["rolle"] != "buchhaltung")]
+    return sorted(shown, key=lambda p: (not p["aktiv"], p["rolle"] != "werkstatt", p["name"].casefold()))
+
+
+def clean_rates(con, body):
+    """Cost of one hour in CHF: in general, for single people and for machines. Empty fields are left out."""
+    def part(key, known, message):
+        values = body.get(key, {})
+        if not isinstance(values, dict) or values.keys() - known:
+            raise Fail(400, message)
+        return {k: v for k, v in ((k, optional(x, 0, 10000, wrong)) for k, x in values.items()) if v is not None}
     wrong = "Stundenansätze bitte als Zahl eingeben, z. B. 95."
-    stations = body.get("stationen", {})
-    if not isinstance(stations, dict) or any(k not in STATIONS or k in OUTSIDE for k in stations):
-        raise Fail(400, "Unbekannte Station.")
-    own = {k: optional(stations.get(k), 0, 10000, wrong) for k in STATIONS}
-    return {"allgemein": optional(body.get("allgemein"), 0, 10000, wrong), "stationen": {k: v for k, v in own.items() if v is not None}}
+    return {"allgemein": optional(body.get("allgemein"), 0, 10000, wrong),
+            "arbeiter": part("arbeiter", {p["name"] for p in rate_people(con)}, "Unbekannte Person. Bitte die Seite neu öffnen."),
+            "maschinen": part("maschinen", {key for key, _, _ in machines()}, "Unbekannte Maschine.")}
+
+
+def rates_to_keep(con, oid):
+    """The rates a closed recalculation keeps: of the people only those who worked on the order."""
+    rates, names = hour_rates(con), {r["name"] for r in con.execute("SELECT DISTINCT name FROM times WHERE order_id=? AND void=0", (oid,))}
+    return rates | {"arbeiter": {k: v for k, v in rates["arbeiter"].items() if k in names}}
+
+
+def work_costs(data, times, rates):
+    """Hours and cost per station and person. times: {station: rows}. An hour costs the rate of the person plus that of the machine;
+    without any rate for the person the cost is None. The minutes of the people always add up to those of the station."""
+    out = []
+    for k in sorted(times, key=STATIONS.index):
+        art = data.get(STATION_OPTIONS[k][0], "") if k in STATION_OPTIONS else ""
+        if "stationen" in rates:   # closed with the rates of an earlier version: person and machine in one
+            machine, person = 0, lambda name: rates["stationen"].get(k, rates["allgemein"])
+        else:
+            machine = rates["maschinen"].get(f"{k}:{art}", rates["maschinen"].get(k))
+            person = lambda name: rates["arbeiter"].get(name, rates["allgemein"])
+        unclear = machine is None and not art and any(key.startswith(k + ":") for key in rates.get("maschinen", {}))
+        machine = machine or 0
+        people, seconds, done = [], 0, 0
+        for name in dict.fromkeys(r["name"] for r in times[k]):
+            seconds += sum(worked(r) for r in times[k] if r["name"] == name)
+            minutes, done = whole_minutes(seconds) - done, whole_minutes(seconds)
+            rate = person(name)
+            people.append({"name": name, "minuten": minutes, "ansatz": rate, "kosten": round(minutes / 60 * (rate + machine), 2) if rate is not None else None if minutes else 0})
+        out.append({"key": k, "name": STATION_NAMES[k], "art": art, "minuten": done, "maschine": machine, "maschine_unklar": unclear, "personen": people,
+                    "kosten": None if any(p["kosten"] is None for p in people) else round(sum(p["kosten"] for p in people), 2), "pruefen": any(unusual(r) for r in times[k])})
+    return out
 
 
 def price_list(con):
@@ -830,7 +887,7 @@ def save_calculation(con, user, oid, data, body):
         else:
             data.pop("materialkosten", None)
     if body.get("abgeschlossen"):
-        entry["abgeschlossen"] = closed or {"zeit": time.time(), "wer": user["name"], "ansaetze": get_setting(con, "ansaetze")}
+        entry["abgeschlossen"] = closed or {"zeit": time.time(), "wer": user["name"], "ansaetze": rates_to_keep(con, oid)}
     data["nachkalkulation"] = entry
     save_order(con, oid, data)
     now = entry.get("abgeschlossen")
@@ -839,7 +896,7 @@ def save_calculation(con, user, oid, data, body):
 
 
 def calculations(con):
-    """All finished orders with the hours used per station and the offer they belong to. No names: only accounting and the admin see who worked."""
+    """All finished orders with the hours used per station and person, what they cost and the offer they belong to. Never for the workshop."""
     orders = {r["id"]: json.loads(r["data"]) for r in con.execute("SELECT id,data FROM orders WHERE deleted=0")}
     offers = {r["nummer"]: OFFER_DEFAULTS | json.loads(r["data"]) for r in con.execute("SELECT nummer,data FROM offers ORDER BY nr")}
     ordered = {o["auftrag"]: nr for nr, o in offers.items() if o.get("auftrag")}   # order number -> offer it was made from
@@ -849,14 +906,16 @@ def calculations(con):
         c = json.loads(r["data"])
         if c.get("auftrag") and offer_total(c)[0]:
             confirmed[c["auftrag"]] = {"nr": r["nummer"], "netto": offer_total(c)[0]}   # the latest one counts
-    times, items = {}, CostList(con)
+    times, items, current = {}, CostList(con), hour_rates(con)
     for r in con.execute("SELECT * FROM times WHERE void=0"):
         times.setdefault(r["order_id"], {}).setdefault(r["station"], []).append(r)
     out = []
     for oid, o in orders.items():
         if not finished(o):
             continue
-        offer, own = None, times.get(oid, {})
+        offer, own, values = None, times.get(oid, {}), o.get("nachkalkulation") or {}
+        work = work_costs(o, own, (values.get("abgeschlossen") or {}).get("ansaetze") or current)
+        total = None if any(s["kosten"] is None for s in work) or not any(s["minuten"] for s in work) else round(sum(s["kosten"] for s in work), 2)
         if offer_of[oid]:
             nr = offer_of[oid]
             x = offers[nr]
@@ -866,10 +925,8 @@ def calculations(con):
             offer = {"nr": nr, "netto": offer_total(x)[0] or None, "stunden": planned,
                      "auftraege": sorted(orders[k]["nr"] for k, n in offer_of.items() if n == nr and k != oid)}
         out.append({"id": oid, **{k: o.get(k, "") for k in ("nr", "kunde", "beschrieb", "menge", "termin", "offerte")},
-                    "vorlage": offer, "ab": confirmed.get(o["nr"]), "werte": o.get("nachkalkulation") or {},
-                    "stationen": [{"key": k, "name": STATION_NAMES.get(k, k), "minuten": whole_minutes(sum(worked(r) for r in own[k])),
-                                   "art": o.get(STATION_OPTIONS[k][0], "") if k in STATION_OPTIONS else "", "pruefen": any(unusual(r) for r in own[k])}
-                                  for k in sorted(own, key=STATIONS.index)],
+                    "vorlage": offer, "ab": confirmed.get(o["nr"]), "werte": values, "arbeit": total,
+                    "stationen": work,
                     "ohne_zeit": [STATION_NAMES[k] for k in o["route"] if k not in OUTSIDE and k not in own],
                     "extern": [STATION_NAMES[k] for k in o["route"] if k in OUTSIDE],
                     "materialkosten": shown_costs(o, items),
@@ -1759,11 +1816,15 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/nachkalkulation", "/api/ansaetze"):
             if user["role"] == "werkstatt":
                 raise Fail(403, "Die Nachkalkulation sehen nur Büro, Buchhaltung und Admin.")
-            before = get_setting(con, "ansaetze")
             if path == "/api/nachkalkulation" and method == "GET":
-                return 200, {"ansaetze": before, "auftraege": calculations(con)}
+                return 200, calculations(con)
+            if path == "/api/ansaetze" and method != "GET" and user["role"] == "buero":
+                raise Fail(403, "Stundenansätze ändern nur Admin und Buchhaltung.")
+            before = hour_rates(con)
+            if path == "/api/ansaetze" and method == "GET":
+                return 200, {**before, "personen": rate_people(con), "geraete": [{"key": key, "station": k, "name": art or STATION_NAMES[k], "teil": bool(art)} for key, k, art in machines()]}
             if path == "/api/ansaetze" and method == "PUT":
-                rates = clean_rates(body)
+                rates = clean_rates(con, body)
                 set_setting(con, "ansaetze", rates)
                 if rates != before:
                     log(con, login, "Stundenansätze geändert", "Nachkalkulation", {"vorher": before, "nachher": rates})
@@ -1921,7 +1982,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Fail(404, "Nicht gefunden.")
         if path == "/api/deleted" and method == "GET":
             rows = con.execute("SELECT id,data FROM orders WHERE deleted=1")
-            return 200, [{"id": r["id"], **json.loads(r["data"])} for r in rows]
+            return 200, [{"id": r["id"], **visible_order(user, json.loads(r["data"]))} for r in rows]
         if path == "/api/users" and method == "GET":
             rows = con.execute("SELECT id,login,name,role,active,station,stations,locked,scanmode,offertenkreis FROM users ORDER BY login")
             return 200, [dict(r) | {"stations": [k for k in r["stations"].split(",") if k]} for r in rows]

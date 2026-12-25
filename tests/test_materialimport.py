@@ -110,6 +110,15 @@ class Comparing(unittest.TestCase):
         self.assertEqual([(n["daten"]["bezeichnung"], n["daten"]["gruppe"]) for n in out["neu"]], [("Blech 1.4301 2 mm", "CNS"), ("Blech 1.4571 2 mm", "CNS"), ("Blech 2 mm", "Alu")])
 
 
+    def test_steel_with_suffix(self):
+        """S235JR ist Stahl; als Rohrtext gilt die Zahl darin nicht als Länge, und S355MC bekommt nicht den Preis von S235."""
+        self.assertEqual((mi.group("S235JR", GROUPS), mi.group("S355MC", GROUPS)), ("Stahl", "Stahl"))
+        piece = materialkosten.read_pieces("Rohr S235JR 40x40x3 2500 mm")[0]
+        self.assertEqual((piece["art"], piece["laenge"]), ("Stahl", 2500))
+        item = {"id": 1, "bezeichnung": "Rohr S235 40x40x3", "gruppe": "Stahl", "lieferant": "", "preis": 10, "einheit": "m", "stand": ""}
+        self.assertEqual([len(materialkosten.prices(p, [item])) for p in materialkosten.read_pieces("Rohr S235JR 40x40x3 2500 mm\nRohr S355MC 40x40x3 2500 mm")], [1, 0])
+
+
 class Importing(AppTest):
     def send(self, name, data, client=None, **options):
         return (client or self.admin).request("POST", "/api/materials/import", {"name": name, "datei": base64.b64encode(data).decode(), **options})

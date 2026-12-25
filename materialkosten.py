@@ -8,7 +8,7 @@ import math
 import re
 
 DENSITY = {"Stahl": 7.85, "CNS": 7.9, "Alu": 2.7}   # kg/dm³
-KINDS = [("CNS", r"\bcns\b|inox|edelstahl|chromstahl|\bv[24]a\b|\b1\.4\d{3}\b"), ("Alu", r"\balu|\ben ?aw\b|\baw[- ]?\d{4}\b"), ("Stahl", r"stahl|\bs[23]\d{2}\b")]
+KINDS = [("CNS", r"\bcns\b|inox|edelstahl|chromstahl|\bv[24]a\b|\b1\.4\d{3}\b"), ("Alu", r"\balu|\ben ?aw\b|\baw[- ]?\d{4}\b"), ("Stahl", r"stahl|\bs[23]\d{2}(?:[a-z]\w*)?\b")]
 BAR_LENGTH = 6000   # mm, what a price per "Stk" or "Stange" stands for, unless the entry names another length
 UNKNOWN_SHAPES = r"gitter|loch|riffel|tränen|traenen|\b[tz]-|profil(?!rohr)"
 SHEET = r"blech|tafel|platte"
@@ -16,7 +16,7 @@ SHEET = r"blech|tafel|platte"
 BARS = [("rohr", r"rohr", (2, 3)), ("winkel", r"winkel|\bl ?(?=\d+ ?x)", (2, 3)),
         *((name, rf"\b{name}\b|\b{name}(?=\d)", (1,)) for name in ("ipe", "hea", "heb", "hem", "unp", "upe", "upn", "inp")),
         ("flach", r"flach", (2,)), ("vierkant", r"vierkant", (1, 2)), ("rund", r"rundstahl|rundmaterial|rundeisen|\brund\b|welle|ø", (1,))]
-GRADE = r"\bs[23]\d{2}\b|\b1\.\d{4}\b|\baw[- ]?\d{4}\b"
+GRADE = r"\bs[23]\d{2}(?:[a-z]\w*)?\b|\b1\.\d{4}\b|\baw[- ]?\d{4}\b"
 NUMBER = r"(\d+(?:\.\d+)?)"
 UNIT = r"(?:\s*(mm|cm|m)\b)?"
 SIZE = re.compile(rf"(?<![\d.x]){NUMBER}{UNIT}\s*x\s*{NUMBER}{UNIT}(?:\s*x\s*{NUMBER}{UNIT})?(?![\d.]|\s*x\s*\d)")
@@ -176,7 +176,7 @@ def cost(piece, item):
     s, bar = plain(item.get("voll", item["bezeichnung"])), "laenge" in piece
     if item["preis"] is None or item["gruppe"] != piece["art"] or shape(s) not in ([piece["form"]] if bar else ["", "blech"]):
         return None
-    mine, theirs = (set(re.sub("[- ]", "", g) for g in re.findall(GRADE, x)) for x in (plain(piece.get("voll", piece["text"])), s))
+    mine, theirs = (set(re.sub(r"[- ]|(?<=^s\d{3}).*", "", g) for g in re.findall(GRADE, x)) for x in (plain(piece.get("voll", piece["text"])), s))
     if mine and theirs and not mine & theirs:
         return None
     n = piece["stueck"] or 1
