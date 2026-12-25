@@ -58,8 +58,11 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-25.3"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-25.4"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
+# Price list of materials ("Material" in the menu); same values in static/server-client.js.
+MATERIAL_GROUPS = [*MATERIAL_TYPES, "Schrauben/Normteile", "Verbrauchsmaterial", "Anderes"]
+MATERIAL_UNITS = ["kg", "100 kg", "t", "m", "m²", "Stk", "Tafel", "Stange", "Liter"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
 
@@ -113,6 +116,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS offers(id INTEGER PRIMARY KEY, nr INTEGER NOT NULL UNIQUE, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS confirmations(id INTEGER PRIMARY KEY, nummer TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS materials(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
         """)
         migrate(con)
     unify_timestamps()
@@ -848,6 +852,59 @@ def save_customer(con, login, name, adresse=None, kontakt=None, kontakte=None):
         log(con, login, "Kunde geändert", row["name"], {"adresse": [row["adresse"], new.get("adresse", row["adresse"])],
                                                         "kontakte": [[contact_text(c) for c in old["kontakte"]], [contact_text(c) for c in people]]})
 
+def clean_material(body):
+    """One entry of the price list. "preis" is None when no price is known, "stand" is the day the price is from."""
+    out = {}
+    for k, limit in (("bezeichnung", 200), ("gruppe", 30), ("artikelnr", 60), ("lieferant", 100), ("einheit", 20), ("stand", 10), ("bemerkung", 500)):
+        v = body.get(k, "")
+        if not isinstance(v, str) or len(v) > limit:
+            raise Fail(400, "Ein Feld ist ungültig oder zu lang.")
+        out[k] = v.strip()
+    if not out["bezeichnung"]:
+        raise Fail(400, "Bitte eine Bezeichnung angeben.")
+    if out["gruppe"] not in MATERIAL_GROUPS:
+        raise Fail(400, "Bitte eine Materialgruppe wählen.")
+    if out["einheit"] not in MATERIAL_UNITS:
+        raise Fail(400, "Bitte eine Einheit wählen.")
+    price = re.sub(r"['’\s]", "", str(body.get("preis") if body.get("preis") is not None else "")).replace(",", ".")
+    if price and not re.fullmatch(r"\d{1,7}(\.\d{1,4})?", price):
+        raise Fail(400, "Der Preis muss eine Zahl sein, zum Beispiel 2.45.")
+    out["preis"] = float(price) if price else None
+    if out["preis"] is None:
+        out["stand"] = ""
+    else:
+        out["stand"] = out["stand"] or datetime.date.today().isoformat()
+        try:
+            if datetime.date.fromisoformat(out["stand"]).isoformat() != out["stand"]:
+                raise ValueError
+        except ValueError:
+            raise Fail(400, "Ungültiges Datum beim Preis.")
+    return out
+
+
+def save_material(con, login, data, mid=None):
+    """Adds an entry to the price list or changes it. The same material may be listed once per supplier."""
+    same = lambda m: (m["bezeichnung"].casefold(), m["lieferant"].casefold())
+    old = None
+    for r in con.execute("SELECT * FROM materials"):
+        other = json.loads(r["data"])
+        if r["id"] == mid:
+            old = other
+        elif same(other) == same(data):
+            raise Fail(400, "Dieses Material gibt es bei diesem Lieferanten schon.")
+    if mid is None:
+        mid = con.execute("INSERT INTO materials(data) VALUES(?)", (json.dumps(data, ensure_ascii=False),)).lastrowid
+        log(con, login, "Material erfasst", data["bezeichnung"], data)
+        return mid
+    if old is None:
+        raise Fail(404, "Material nicht gefunden.")
+    diff = {k: {"vorher": old.get(k), "nachher": v} for k, v in data.items() if old.get(k) != v}
+    if diff:
+        con.execute("UPDATE materials SET data=? WHERE id=?", (json.dumps(old | data, ensure_ascii=False), mid))
+        log(con, login, "Material geändert", data["bezeichnung"], diff)
+    return mid
+
+
 def add_note(data, user, text):
     """Notes are only added, never changed, so the history of an order stays readable."""
     if not isinstance(text, str) or not text.strip() or len(text.strip()) > 1000:
@@ -1575,6 +1632,28 @@ class Handler(BaseHTTPRequestHandler):
             if office and {"kunde", "adresse", "kontakt"} & diff.keys():
                 save_customer(con, login, data["kunde"], data["adresse"] or None, data["kontakt"])
             return 200, {"ok": True, "id": cid, "nr": nr}
+
+        m = re.fullmatch(r"/api/materials(?:/(\d+))?", path)
+        if m:
+            # Price list: office keeps it, accounting may look at it.
+            if user["role"] not in ("admin", "buero", "buchhaltung"):
+                raise Fail(403, "Materialpreise sehen nur Büro, Buchhaltung und Admin.")
+            mid = int(m.group(1)) if m.group(1) else None
+            if method == "GET" and mid is None:
+                rows = [{"id": r["id"], **json.loads(r["data"])} for r in con.execute("SELECT * FROM materials")]
+                return 200, sorted(rows, key=lambda r: (MATERIAL_GROUPS.index(r["gruppe"]), r["bezeichnung"].casefold(), r["lieferant"].casefold()))
+            need_office()
+            if (method == "POST" and mid is None) or (method == "PATCH" and mid is not None):
+                return 200, {"ok": True, "id": save_material(con, login, clean_material(body), mid)}
+            if method == "DELETE" and mid is not None:
+                row = con.execute("SELECT data FROM materials WHERE id=?", (mid,)).fetchone()
+                if not row:
+                    raise Fail(404, "Material nicht gefunden.")
+                con.execute("DELETE FROM materials WHERE id=?", (mid,))
+                data = json.loads(row["data"])
+                log(con, login, "Material gelöscht", data["bezeichnung"], data)   # everything stays readable in the log
+                return 200, {"ok": True}
+            raise Fail(404, "Unbekannte Adresse.")
 
         if path.startswith("/api/users") and user["role"] != "admin":
             raise Fail(403, "Benutzer verwaltet nur der Admin.")

@@ -203,6 +203,7 @@ td{border-bottom:1px solid var(--line);padding:9px 8px;vertical-align:middle}
 td.num,th.num,input.num{text-align:right;font-variant-numeric:tabular-nums}td.num{white-space:nowrap}
 tr.click{cursor:pointer}tr.click>td:first-child{white-space:nowrap}
 tr.click:hover td{background:var(--soft)}
+.material tr>td:first-child,.material tr.click>td:first-child{white-space:normal;min-width:130px}.material td.price{white-space:nowrap}
 /* Recorded times */
 .tabline{display:flex;align-items:flex-end;gap:16px}.tabline .tabs{flex:1;min-width:0}
 .sumbig{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.sumbig .sub{display:block}.sumbig b{font-size:30px;line-height:1.1}
