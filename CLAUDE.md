@@ -62,7 +62,7 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
   geplante Stunden in der Offerte `stunden` (nie drucken), sonst Summe der Positionen mit Einheit Std/h. Gilt eine Offerte für mehrere Aufträge, wird kein Betrag vorgegeben.
   Kosten pro Stunde in den Einstellungen `ansaetze` = {allgemein, stationen}; «Abschliessen» friert sie im Auftrag ein. Die Werkstatt bekommt nichts davon (`visible_order`)
 - Materialverzeichnis (Menü «Material», `showMaterials`, Tabelle `materials`): bezeichnung, gruppe, lieferant, artikelnr, preis (null = ohne Preis, exkl. MWST), einheit, stand (Tag des Preises), bemerkung;
-  Admin/Büro schreiben, Buchhaltung liest, Werkstatt sieht nichts. Gleiche Bezeichnung nur einmal pro Lieferant. Abgleich mit stürmsfs gewünscht (Shop mit Login), Weg noch offen;
+  Admin, Büro und Buchhaltung erfassen und ändern, löschen nur Admin/Büro, Werkstatt sieht nichts. Gleiche Bezeichnung nur einmal pro Lieferant. Abgleich mit stürmsfs gewünscht (Shop mit Login), Weg noch offen;
   Artikelnummer + Lieferant sind dafür der Schlüssel. Nicht zu verwechseln mit `material` im Auftrag (verwendetes Material bei Scheren/Sägen)
 - Protokoll sieht nur der Admin; Schalter Hell/Dunkel pro Gerät (`localStorage` «theme»)
 - Aufbau (von Michael am 23.12.2026 anhand von Bildern gewählt): am PC Menü links, am Handy Leiste unten (Aufträge, Scannen, Mehr). Listen Laufend, Ausser Haus,
