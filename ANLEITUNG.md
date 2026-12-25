@@ -4,7 +4,7 @@ Braucht nur Python 3.10 oder neuer. Unter Windows `python` statt `python3` schre
 Alle Befehle im Ordner `auftragsapp` ausführen.
 
 ## So ist die App aufgebaut
-- **Am PC** steht das Menü links: Aufträge, Offerten, Auftragsbestätigungen, Kunden, Transport, Zeiten und «Verwaltung» (Benutzer, Einstellungen,
+- **Am PC** steht das Menü links: Aufträge, Offerten, Auftragsbestätigungen, Kunden, Material, Transport, Zeiten und «Verwaltung» (Benutzer, Einstellungen,
   Protokoll, Gelöschte Aufträge). Jede Person sieht nur, was ihre Rolle erlaubt. Unten im Menü: Hell/Dunkel, Passwort, Abmelden.
 - **Am Handy** ist unten eine Leiste mit «Aufträge», «Scannen» und «Mehr» (das ganze Menü).
 - **Aufträge** hat vier Listen: Laufend, Ausser Haus, Fertig im Lager, Archiv. Die laufenden sind nach Termin gruppiert:
@@ -75,6 +75,7 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 | Protokoll ansehen | ja | nein | nein | nein |
 | Offerten schreiben | ja | ja | nein | nein (nur ansehen) |
 | Auftragsbestätigungen schreiben | ja | ja | nein | ja |
+| Materialverzeichnis führen | ja | ja | nein | nein (nur ansehen) |
 | Zeiten ansehen | ja (alle) | nein | nein | ja (nur fertige Aufträge) |
 | Zeiten korrigieren | ja | nein | nein | ja |
 | Transportplan und «Ausser Haus» ansehen | ja | ja | nein | ja |
@@ -190,6 +191,11 @@ endet sie, und die Station steht auf «Pausiert» und kann mit «Weiter» fortge
   Die Nummern heissen 26-AB001, 26-AB002 … und zählen für alle gemeinsam, im neuen Jahr ab 27-AB001.
   Gibt es für einen Auftrag oder eine Offerte schon eine, bietet die App an, diese zu öffnen. Alles kommt ins Protokoll.
   Neue Kunden und Adressen merkt sich die App nur, wenn Admin oder Büro speichern, nicht bei der Buchhaltung.
+- **Materialverzeichnis** (Menü «Material»; Admin und Büro führen es, Buchhaltung sieht es an, die Werkstatt nicht): Pro Material
+  Bezeichnung, Gruppe, Lieferant, Artikelnummer, Preis in CHF exkl. MWST, Einheit (z. B. kg, 100 kg, m, Tafel) und Bemerkung.
+  Ein Klick auf die Zeile öffnet das Material zum Ändern oder Löschen. Wird der Preis geändert, setzt die App «Preis vom» auf heute;
+  das Datum lässt sich anpassen. Der Preis darf leer bleiben. Dasselbe Material kann es bei mehreren Lieferanten geben.
+  Jede Änderung steht mit altem und neuem Preis im Protokoll. Die Preise trägt man von Hand ein, ein Abgleich mit einem Lieferanten ist nicht eingebaut.
 - **Hell / Dunkel:** Der Schalter unten im Menü, am Handy unter «Mehr». Die Wahl gilt für dieses Gerät.
 - Nach der letzten Station öffnet sich die Lager-Seite. Ohne Angabe bleibt der Auftrag bei den laufenden («Lagerort fehlt»).
 - Zeiterfassung pro Auftrag als Excel: beim Auftrag oder unter «Zeiten» (Admin und Buchhaltung).
