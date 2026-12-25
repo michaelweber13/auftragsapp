@@ -59,10 +59,11 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 - Auftragsbestätigungen (AB): Tabelle `confirmations`, Aufbau wie Offerten (gemeinsames Formular `showPapers`, Unterschiede in `PAPERS`; Server `clean_document`),
   dazu `liefertermin`, `lieferart`, `auftrag`, `offerte` (Nummern als Text), ohne Status; `erstellt` in Sekunden. Nummer 26-AB001, ein Nummernkreis für alle.
   Admin, Büro und Buchhaltung schreiben; aus Auftrag (Preise aus dessen Offerte), aus Offerte oder leer. Speichert die Buchhaltung, bleibt die Kundenliste unverändert
-- Nachkalkulation (`calculations`, `save_calculation` in server.py, `showCalc` in server-client.js): Admin, Büro, Buchhaltung; nur fertige Aufträge, alles ohne MWST, keine Mitarbeiternamen.
+- Nachkalkulation (`calculations`, `save_calculation` in server.py, `showCalc` in server-client.js): Admin, Büro, Buchhaltung; nur fertige Aufträge, alles ohne MWST.
   Von Hand Eingetragenes im Auftrag unter `nachkalkulation` = {betrag, stunden, material, fremd, bemerkung, abgeschlossen}, null = nicht eingetragen (bei betrag/stunden: aus der Offerte);
   geplante Stunden in der Offerte `stunden` (nie drucken), sonst Summe der Positionen mit Einheit Std/h. Gilt eine Offerte für mehrere Aufträge, wird kein Betrag vorgegeben.
-  Kosten pro Stunde in den Einstellungen `ansaetze` = {allgemein, stationen}; «Abschliessen» friert sie im Auftrag ein. Die Werkstatt bekommt nichts davon (`visible_order`)
+  Kosten pro Stunde in den Einstellungen `ansaetze` = {allgemein, arbeiter: {Name: CHF}, maschinen: {"kanten" oder "kanten:K250": CHF}} (eigene Seite `showRates`, von Michael gewünscht); Stunde = Person + Maschine (`work_costs`),
+  immer mit `hour_rates()` lesen (rechnet das alte Format mit `stationen` um). «Abschliessen» friert sie im Auftrag ein. Ansätze und Namen sehen Admin, Buchhaltung und Büro (von Michael erlaubt), ändern dürfen nur Admin und Buchhaltung; die Werkstatt bekommt nichts davon (Löhne!) (`visible_order`)
 - Materialkosten (von Michael gewünscht): aus dem Text bei Scheren/Sägen, pro Zeile ein Stück, gespeichert im Auftrag unter `materialkosten` = {station: [{text, art, form, masse, laenge, stueck, kg, preis}]}, nicht für die Werkstatt;
   Bleche nach Gewicht/Fläche/Tafel, Rohre und Stangen anteilig nach Länge (Preis pro Stk/Stange = 6 m, so von Michael hinterlegt). Nie raten: Unklares gibt einen Hinweis statt einer Zahl; `nachkalkulation.material` von Hand geht vor
 - Materialverzeichnis (Menü «Material», `showMaterials`, Tabelle `materials`): bezeichnung, gruppe, lieferant, artikelnr, preis (null = ohne Preis, exkl. MWST), einheit, stand (Tag des Preises), bemerkung;

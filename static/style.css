@@ -243,6 +243,11 @@ details.card>.pair:first-of-type{margin-top:12px!important}
 .similar ul{margin:0;padding-left:18px}
 .work th:nth-child(n+2){text-align:right}
 .piece{display:flex;justify-content:space-between;gap:12px}.piece select{margin-top:6px;max-width:100%}
+.work tr.station td{font-weight:700;border-bottom:0;padding-bottom:2px}.work td.who{padding-left:22px;color:var(--muted)}
+.ratecols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.raterow{display:grid;grid-template-columns:minmax(0,1fr) 120px auto;gap:10px;align-items:center;border-top:1px solid var(--line);padding:6px 0;margin-top:-12px;color:var(--fg);font-size:16px}
+.raterow b,.raterow .sub{display:block;overflow-wrap:anywhere}.raterow.part{padding-left:24px}.raterow.part b{font-weight:400}.raterow.first{margin-top:0}
+.example{background:var(--soft);border-radius:8px;padding:12px 16px;font-size:17px}
 .planned{max-width:380px}
 .timecols>form .row button{padding-inline:11px}
 .facts{display:flex;flex-wrap:wrap;gap:6px 24px}
@@ -323,7 +328,8 @@ video{width:100%;border-radius:6px;background:#000}
   .timefilter{grid-template-columns:1fr 1fr}
   .order.time{grid-template-columns:auto minmax(0,1fr) auto}.order.time .date{display:none}.order.time .hours{grid-column:3;grid-row:1;align-self:start}
   .order.calc{grid-template-columns:auto minmax(0,1fr)}.order.calc .amounts{grid-column:1/-1;text-align:left}.order.calc .amounts>*{display:inline}.order.calc .amounts>:first-child{margin-right:8px}
-  .timefilter.two{grid-template-columns:minmax(0,1fr)}.work{font-size:14px}.work th,.work td{padding-inline:2px}.work th{font-size:12px}
+  .ratecols{grid-template-columns:minmax(0,1fr)}.raterow{grid-template-columns:minmax(0,1fr) 100px auto}.work td.who{padding-left:10px!important}
+  .timefilter.two{grid-template-columns:minmax(0,1fr)}.work{font-size:14px}.work th,.work td{padding-inline:2px}.work th{font-size:12px;white-space:normal;vertical-align:bottom}
   .withsum{padding-right:15px}
   .bestaetigungen .row>h1{flex:1 0 100%;font-size:24px}
   .timetitle{flex-wrap:nowrap}.sumbig b{font-size:24px}.sumbig:not(.small) .sub{display:none}
