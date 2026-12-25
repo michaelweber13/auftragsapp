@@ -208,6 +208,9 @@ endet sie, und die Station steht auf «Pausiert» und kann mit «Weiter» fortge
 - Probe: `python3 server.py pruefen`
 - Wiederherstellen (Server vorher stoppen):
   `python3 server.py wiederherstellen daten/backups/auftraege-JJJJ-MM-TT.db`
+- Ab Version 20 speichert die App alle Zeiten in Sekunden. Ältere Daten rechnet sie beim Start selbst um, auch aus einem
+  alten Backup. Vorher legt sie ein Backup `vor-umstellung-….db` in `daten/backups/` ab, das nicht automatisch gelöscht wird.
+  Danach nicht mehr mit einer älteren Version auf denselben Daten arbeiten, sie würde falsche Zeiten anzeigen.
 
 Backups enthalten Kundendaten und Passwort-Prüfwerte: nur geschützt ablegen.
 **Einmal vor dem Start und danach etwa halbjährlich eine Wiederherstellung durchspielen.**

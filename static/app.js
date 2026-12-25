@@ -60,7 +60,9 @@ const awayLate = (o,k) => { const back = o[OUTSIDE[k].trip].erwartet; return !!b
 // Stations with a planned date to which the order has not been sent yet.
 const toSend = o => route(o).filter(k => OUTSIDE[k] && o[OUTSIDE[k].date] && stepState(o,k) < 2 && !isAway(o,k));
 const isDone = o => route(o).length > 0 && route(o).every(k => stepState(o,k) === 2);
-const fmtTime = t => t ? new Date(t).toLocaleString("de-CH",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) : "";
+// All stored times are seconds since 1970; only the display converts them.
+const nowSeconds = () => Date.now() / 1000;
+const fmtTime = t => t ? new Date(t*1000).toLocaleString("de-CH",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) : "";
 const fmtDate = d => d ? d.split("-").reverse().join(".") : "";
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const details = o => [o.offerte && "Offerte " + o.offerte, o.beschrieb, o.menge && o.menge + " Stk."].filter(Boolean).join(" · ");
@@ -187,7 +189,7 @@ const runningRow = o => termRow(o, [progress(o), nowText(o),
   ...toSend(o).map(k => el("span",{className:"sub" + (o[OUTSIDE[k].date] < today() ? " late" : ""),textContent:`Muss zum ${OUTSIDE[k].who} am ${fmtDate(o[OUTSIDE[k].date])}`}))]);
 const storedRow = o => termRow(o, [el("b",{textContent:o.lager.map(r => `${r.anzahl} × ${r.verpackung}`).join(", ")}),
   el("span",{className:"sub",textContent:[...new Set(o.lager.map(r => r.ort))].length > 1 ? o.lager.map(storageText).join(" | ") : [o.lager.map(sizeText).filter(Boolean).join(", "), o.lieferart === "Abholung" ? "Wird abgeholt" : o.transport?.datum ? "Transport am " + fmtDate(o.transport.datum) : "Noch kein Transport geplant"].slice(0, document.body.dataset.role === "werkstatt" && o.lieferart !== "Abholung" ? 1 : 2).filter(Boolean).join(", ")})]);
-const goneRow = o => { const d = new Date(o.ausgeliefert.zeit); return orderRow(o, [el("b",{textContent:o.lieferart === "Abholung" ? "Abgeholt" : "Ausgeliefert"}), el("span",{className:"sub",textContent:o.ausgeliefert.wer})],
+const goneRow = o => { const d = new Date(o.ausgeliefert.zeit*1000); return orderRow(o, [el("b",{textContent:o.lieferart === "Abholung" ? "Abgeholt" : "Ausgeliefert"}), el("span",{className:"sub",textContent:o.ausgeliefert.wer})],
   d.toLocaleDateString("de-CH",{day:"2-digit",month:"2-digit",year:"numeric"}), d.toLocaleTimeString("de-CH",{hour:"2-digit",minute:"2-digit"})); };
 const anyRow = o => o.ausgeliefert ? goneRow(o) : isFinished(o) ? storedRow(o) : runningRow(o);
 // "folded" groups only show their title until they are opened; that survives live updates.
@@ -259,7 +261,7 @@ function drawResults(){
     box.push(...[...PLACES,"Ohne Lagerort"].map(p => group(p, all.filter(o => place(o) === p), storedRow)));
     empty = "Keine fertigen Aufträge im Lager.";
   } else {
-    const all = list("archiv").sort(newest), month = o => new Date(o.ausgeliefert.zeit).toLocaleDateString("de-CH",{month:"long",year:"numeric"});
+    const all = list("archiv").sort(newest), month = o => new Date(o.ausgeliefert.zeit*1000).toLocaleDateString("de-CH",{month:"long",year:"numeric"});
     box.push(...[...new Set(all.map(month))].map(m => group(m, all.filter(o => month(o) === m), goneRow)));
     empty = "Noch nichts ausgeliefert.";
   }
@@ -380,7 +382,7 @@ function renderForm(v, old){
         const reprint = fields.kunde !== old.kunde || fields.express !== !!old.express || fields.termin !== (old.termin || "") || fields.lasertermin !== (old.lasertermin || "");
         dirty = false; go("order",id); say(reprint ? "Gespeichert. Bitte die Etikette neu drucken." : "Gespeichert");
       } else {
-        const data = {...fields,route:r,st:{},erstellt:Date.now(),notiz:get("notiz")};
+        const data = {...fields,route:r,st:{},erstellt:nowSeconds(),notiz:get("notiz")};
         await ref.set(data);
         if (offer) window.offerTaken?.(offer, orders.find(x => x.id === id)?.nr);
         dirty = false; go("order",id);
@@ -507,8 +509,8 @@ function stationButtons(o, k){
     out && n < 2 && maySend && el("button",{type:"button",className:away ? "" : "run",textContent:away ? "Datum ändern" : "Zum " + out.who,onclick:() => window.askShipping(o,k)}),
     may && n === 1 && !s.pause && !away && el("button",{type:"button",textContent:"Pause",onclick:() => book(o,k,{start:s.start,ende:null,pause:true},NAME[k]+" pausiert")}),
     may && n === 1 && s.pause && !out && el("button",{type:"button",className:"run",textContent:"Weiter",onclick:() => book(o,k,{start:s.start,ende:null},NAME[k]+" läuft wieder")}),
-    may && n === 0 && !out && el("button",{type:"button",className:"run",textContent:"Start",onclick:() => book(o,k,{start:Date.now(),ende:null},NAME[k]+" gestartet")}),
-    may && n < 2 && el("button",{type:"button",className:"ok",onclick:() => book(o,k,{start:s.start || Date.now(),ende:Date.now()},away ? "Zurück vom " + out.who : NAME[k]+" fertig gemeldet")}, icon("check"), away ? "Zurück vom " + out.who : "Fertig"),
+    may && n === 0 && !out && el("button",{type:"button",className:"run",textContent:"Start",onclick:() => book(o,k,{start:nowSeconds(),ende:null},NAME[k]+" gestartet")}),
+    may && n < 2 && el("button",{type:"button",className:"ok",onclick:() => book(o,k,{start:s.start || nowSeconds(),ende:nowSeconds()},away ? "Zurück vom " + out.who : NAME[k]+" fertig gemeldet")}, icon("check"), away ? "Zurück vom " + out.who : "Fertig"),
     may && n > 0 && el("button",{type:"button",className:"quiet",textContent:"Zurücksetzen",onclick:() => book(o,k,{start:null,ende:null},NAME[k]+" zurückgesetzt")})].filter(Boolean);
 }
 const fact = (name, value, button) => value && el("div",{className:"fact"}, el("span",{className:"muted",textContent:name}), el("span",{className:"address",textContent:value}), button);
@@ -654,7 +656,7 @@ async function autoBook(o){
   if (Date.now() - (lastScan[key] || 0) < 10000) return;
   lastScan[key] = Date.now();
   const paused = !!o.st?.[k]?.pause, start = two && (n === 0 || paused);
-  const patch = {wer:$("wer").value.trim(), start: start ? Date.now() : before.start || Date.now(), ende: start ? null : Date.now()};
+  const patch = {wer:$("wer").value.trim(), start: start ? nowSeconds() : before.start || nowSeconds(), ende: start ? null : nowSeconds()};
   const open = route(o).slice(0, route(o).indexOf(k)).filter(x => stepState(o,x) < 2).map(x => NAME[x]);
   const ref = db.collection("auftraege").doc(o.id);
   try { await ref.update({st:{[k]:patch}}); }

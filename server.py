@@ -58,7 +58,7 @@ FILES = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
 }
-VERSION = "2026-12-23.7"     # same value in static/server-client.js; tells when an old server is still running
+VERSION = "2026-12-23.8"     # same value in static/server-client.js; tells when an old server is still running
 MATERIAL_TYPES = ["Stahl", "CNS", "Alu"]
 LOCK = threading.Lock()      # serialises all changes
 FAILS = {}                   # login -> [timestamps of failed attempts]
@@ -115,6 +115,35 @@ def init_db():
         CREATE TABLE IF NOT EXISTS confirmations(id INTEGER PRIMARY KEY, nummer TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
         """)
         migrate(con)
+    unify_timestamps()
+
+
+def unify_timestamps():
+    """Orders once stored their times in milliseconds, now everything is in seconds. Runs at every start, because
+    only old values are touched (a second value this large would be after the year 5000), and saves a backup first."""
+    def seconds(entry, *keys):
+        found = [k for k in keys if isinstance(entry.get(k), (int, float)) and entry[k] > 1e11]
+        for k in found:
+            entry[k] /= 1000
+        return bool(found)
+
+    with database() as con:
+        con.execute("BEGIN IMMEDIATE")   # nobody may write between the backup and the change
+        changed = {}
+        for row in con.execute("SELECT id,data FROM orders"):
+            data = json.loads(row["data"])
+            found = [seconds(data, "erstellt"), seconds(data.get("ausgeliefert") or {}, "zeit"),
+                     *(seconds(step, "start", "ende") for step in (data.get("st") or {}).values()),
+                     *(seconds(note, "zeit") for note in data.get("notizen") or [])]
+            if any(found):
+                changed[row["id"]] = data
+        if not changed:
+            return
+        safety = backup(name=f"vor-umstellung-{datetime.datetime.now():%Y%m%d-%H%M%S-%f}.db")
+        for oid, data in changed.items():
+            save_order(con, oid, data)
+        log(con, "konsole", "Zeiten auf Sekunden umgestellt", f"{len(changed)} " + ("Auftrag" if len(changed) == 1 else "Aufträge"), {"backup": safety.name})
+    print(f"Aufträge mit Zeiten auf Sekunden umgestellt: {len(changed)}. Vorheriger Stand liegt in {safety}", flush=True)
 
 
 def migrate(con):
@@ -738,7 +767,7 @@ def add_note(data, user, text):
     """Notes are only added, never changed, so the history of an order stays readable."""
     if not isinstance(text, str) or not text.strip() or len(text.strip()) > 1000:
         raise Fail(400, "Bitte eine Notiz mit höchstens 1000 Zeichen eingeben.")
-    note = {"zeit": int(time.time() * 1000), "wer": user["name"], "text": text.strip()}
+    note = {"zeit": time.time(), "wer": user["name"], "text": text.strip()}
     data.setdefault("notizen", []).append(note)
     return note
 
@@ -891,9 +920,9 @@ def order_workbook(con, oid, data):
     if data.get("lager"):
         rows += [[], [("Lagerung", 5)]] + [[(storage_text(r), 0)] for r in data["lager"]]
     if data.get("ausgeliefert"):
-        rows += [[], [("Ausgeliefert", 5), (f"{stamp(data['ausgeliefert']['zeit'] / 1000)} {data['ausgeliefert']['wer']}", 3)]]
+        rows += [[], [("Ausgeliefert", 5), (f"{stamp(data['ausgeliefert']['zeit'])} {data['ausgeliefert']['wer']}", 3)]]
     if data.get("notizen"):
-        rows += [[], [("Notizen", 5)]] + [[(f"{stamp(n['zeit'] / 1000)} {n['wer']}: {n['text']}", 0)] for n in data["notizen"]]
+        rows += [[], [("Notizen", 5)]] + [[(f"{stamp(n['zeit'])} {n['wer']}: {n['text']}", 0)] for n in data["notizen"]]
     detail = [[(h, 2) for h in ("Station", "Mitarbeiter", "Start", "Ende", "Minuten", "Hinweis")]]
     for e in entries:
         detail.append([(STATION_NAMES.get(e["station"], e["station"]), 3), (e["name"], 3), (stamp(e["start"]), 3), (stamp(e["stop"]), 3),
@@ -981,6 +1010,7 @@ def restore(path):
     with database() as con:
         con.execute("DELETE FROM sessions")
         log(con, "konsole", "Backup wiederhergestellt", Path(path).name)
+    init_db()   # the backup may come from an earlier version
     return counts, safety
 
 
@@ -1149,8 +1179,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise Fail(400, f"Der Auftrag ist beim {OUTSIDE[station][2]}.")
                 now = time.time()
                 entry = {"wer": user["name"],
-                         "start": None if action == "reset" else before.get("start") or int(now * 1000),
-                         "ende": int(now * 1000) if action == "done" else None,
+                         "start": None if action == "reset" else before.get("start") or now,
+                         "ende": now if action == "done" else None,
                          "pause": action == "pause"}
                 data["st"][station] = entry
                 shipped = station in OUTSIDE and action == "start"
@@ -1225,7 +1255,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise Fail(400, f"Der Auftrag ist schon vom {who} zurück.")
                 before, now = data.get(trip), time.time()
                 data[trip] = clean_shipping(body)
-                data["st"][station] = {"wer": user["name"], "start": step.get("start") or int(now * 1000), "ende": None, "pause": False}
+                data["st"][station] = {"wer": user["name"], "start": step.get("start") or now, "ende": None, "pause": False}
                 save_order(con, oid, data)
                 track_time(con, user, oid, station, "pause", now)
                 log(con, login, f"Versand {who} geändert" if before else f"Zum {who} geschickt", data["nr"], {"vorher": before, "nachher": data[trip]})
@@ -1241,7 +1271,7 @@ class Handler(BaseHTTPRequestHandler):
                     if body.get("ausgeliefert"):
                         if not finished(data):
                             raise Fail(400, "Nur fertige Aufträge mit Lagerort können ausgeliefert werden.")
-                        before, data["ausgeliefert"] = None, {"zeit": int(time.time() * 1000), "wer": user["name"]}
+                        before, data["ausgeliefert"] = None, {"zeit": time.time(), "wer": user["name"]}
                         action = "Ausgeliefert"
                     else:
                         before, action = data.pop("ausgeliefert", None), "Auslieferung zurückgenommen"
@@ -1292,7 +1322,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not data["kunde"]:
                     raise Fail(400, "Der Kunde ist Pflicht.")
                 data["nr"] = next_number(con)
-                data |= {"route": clean_route(body.get("route")), "st": {}, "erstellt": int(time.time() * 1000)}
+                data |= {"route": clean_route(body.get("route")), "st": {}, "erstellt": time.time()}
                 if str(body.get("notiz") or "").strip():
                     add_note(data, user, body["notiz"])
                 con.execute("INSERT INTO orders(id,data) VALUES(?,?)", (oid, json.dumps(data, ensure_ascii=False)))
@@ -1537,6 +1567,7 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    allow_reuse_address = os.name != "nt"   # on Windows it would let two servers share one port
     context = None
     local_only = False
 
@@ -1575,6 +1606,13 @@ def start(args):
         sys.exit("Ohne HTTPS startet der Server nicht. Nutze --cert/--key, --proxy oder zum Ausprobieren --test.")
     host = "127.0.0.1" if (args.proxy or args.test) and not args.cert else args.host
     port = args.port or (8443 if args.cert else 8080)
+    Handler.secure = not (args.heimnetz or (args.test and not args.cert))
+    try:
+        server = Server((host, port), Handler)
+    except OSError:
+        sys.exit(f"\nPort {port} ist besetzt. Läuft die App schon in einem anderen Fenster? Dieses zuerst schliessen (Ctrl + C).")
+    server.local_only = args.heimnetz
+    # Only now: as long as an older server is still running it must find its data unchanged.
     init_db()
     with database() as con:
         if not con.execute("SELECT 1 FROM users").fetchone():
@@ -1582,12 +1620,6 @@ def start(args):
             create_user(con, "Admin", "admin", password)
             log(con, "konsole", "Benutzer erstellt", "admin")
             print(f"\nErster Start. Anmelden mit  Login: admin  Passwort: {password}\n(wird nur jetzt angezeigt)\n", flush=True)
-    Handler.secure = not (args.heimnetz or (args.test and not args.cert))
-    try:
-        server = Server((host, port), Handler)
-    except OSError:
-        sys.exit(f"\nPort {port} ist besetzt. Läuft die App schon in einem anderen Fenster? Dieses zuerst schliessen (Ctrl + C).")
-    server.local_only = args.heimnetz
     if args.cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
