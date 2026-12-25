@@ -76,7 +76,8 @@ Angemeldet wird mit dem Namen. Beim ersten Anmelden wählt jede Person ein eigen
 | Störungen (Server, Backup) sehen | ja | nein | nein | nein |
 | Offerten schreiben | ja | ja | nein | nein (nur ansehen) |
 | Auftragsbestätigungen schreiben | ja | ja | nein | ja |
-| Materialverzeichnis führen | ja | ja | nein | nein (nur ansehen) |
+| Material erfassen und ändern | ja | ja | nein | ja |
+| Material löschen | ja | ja | nein | nein |
 | Zeiten ansehen | ja (alle) | nein | nein | ja (nur fertige Aufträge) |
 | Zeiten korrigieren | ja | nein | nein | ja |
 | Nachkalkulation und Stundenansätze | ja | ja | nein | ja |
@@ -231,7 +232,7 @@ speichert beides beim Auftrag. Jedes Material auf eine eigene Zeile, Stahl, CNS 
   Die Nummern heissen 26-AB001, 26-AB002 … und zählen für alle gemeinsam, im neuen Jahr ab 27-AB001.
   Gibt es für einen Auftrag oder eine Offerte schon eine, bietet die App an, diese zu öffnen. Alles kommt ins Protokoll.
   Neue Kunden und Adressen merkt sich die App nur, wenn Admin oder Büro speichern, nicht bei der Buchhaltung.
-- **Materialverzeichnis** (Menü «Material»; Admin und Büro führen es, Buchhaltung sieht es an, die Werkstatt nicht): Pro Material
+- **Materialverzeichnis** (Menü «Material»; Admin, Büro und Buchhaltung führen es, löschen können nur Admin und Büro, die Werkstatt sieht es nicht): Pro Material
   Bezeichnung, Gruppe, Lieferant, Artikelnummer, Preis in CHF exkl. MWST, Einheit (z. B. kg, 100 kg, m, Tafel) und Bemerkung.
   Ein Klick auf die Zeile öffnet das Material zum Ändern oder Löschen. Wird der Preis geändert, setzt die App «Preis vom» auf heute;
   das Datum lässt sich anpassen. Der Preis darf leer bleiben. Dasselbe Material kann es bei mehreren Lieferanten geben.

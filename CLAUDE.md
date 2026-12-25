@@ -66,7 +66,7 @@ Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder
 - Materialkosten (von Michael gewünscht): aus dem Text bei Scheren/Sägen, pro Zeile ein Stück, gespeichert im Auftrag unter `materialkosten` = {station: [{text, art, form, masse, laenge, stueck, kg, preis}]}, nicht für die Werkstatt;
   Bleche nach Gewicht/Fläche/Tafel, Rohre und Stangen anteilig nach Länge (Preis pro Stk/Stange = 6 m, so von Michael hinterlegt). Nie raten: Unklares gibt einen Hinweis statt einer Zahl; `nachkalkulation.material` von Hand geht vor
 - Materialverzeichnis (Menü «Material», `showMaterials`, Tabelle `materials`): bezeichnung, gruppe, lieferant, artikelnr, preis (null = ohne Preis, exkl. MWST), einheit, stand (Tag des Preises), bemerkung;
-  Admin/Büro schreiben, Buchhaltung liest, Werkstatt sieht nichts. Gleiche Bezeichnung nur einmal pro Lieferant. Abgleich mit stürmsfs gewünscht (Shop mit Login), Weg noch offen;
+  Admin, Büro und Buchhaltung erfassen und ändern, löschen nur Admin/Büro, Werkstatt sieht nichts. Gleiche Bezeichnung nur einmal pro Lieferant. Abgleich mit stürmsfs gewünscht (Shop mit Login), Weg noch offen;
   Artikelnummer + Lieferant sind dafür der Schlüssel. Nicht zu verwechseln mit `material` im Auftrag (verwendetes Material bei Scheren/Sägen)
 - Protokoll sieht nur der Admin; Schalter Hell/Dunkel pro Gerät (`localStorage` «theme»)
 - Aufbau (von Michael am 23.12.2026 anhand von Bildern gewählt): am PC Menü links, am Handy Leiste unten (Aufträge, Scannen, Mehr). Listen Laufend, Ausser Haus,
