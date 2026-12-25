@@ -15,6 +15,7 @@ Ich bin kein Programmierer: Änderungen kurz und verständlich erklären.
 - `daten/` – `auftraege.db` (SQLite) und `backups/`. **Echte Daten: nie löschen, nie überschreiben, nicht ins Git.**
   Pfad lässt sich mit der Umgebungsvariable `AUFTRAG_DATEN` ändern – für Experimente einen eigenen Datenordner nehmen.
 - `ANLEITUNG.md` – Anleitung für Benutzer. Bei Änderungen am Verhalten mit nachführen.
+- `tests/` – automatische Tests: Nummern, Rechte und Anmeldung, Zeiten, Backups (`helpers.py` startet dafür einen echten Server)
 - `Caddyfile` – Beispiel für HTTPS mit Caddy.
 
 Datenbank-Tabellen: `users` (`station` = Standard, `stations` = feste Stationen bei `locked`), `sessions`, `orders` (Auftrag als JSON in `data`, `deleted` als Papierkorb), `log` (Änderungsprotokoll, nur anhängen), `times` (Zeiterfassung), `offers` (Offerten), `confirmations` (Auftragsbestätigungen), `settings` (Einstellungen als JSON: `automatik`, `etikett`, `ansaetze`, `automatik_stand`), `materials` (Materialverzeichnis, alles als JSON in `data`), `customers` (Name, Adresse, `kontakte` als JSON-Liste; wird beim Speichern eines Auftrags nachgeführt; im Auftrag steht die Kontaktperson in `telefon`).
@@ -30,7 +31,15 @@ Neue Spalten nur über `migrate()` in `server.py`, damit bestehende Datenbanken 
     python server.py pruefen              # Backup probeweise wiederherstellen
     python server.py passwort admin       # neues Einmal-Passwort
 
-Zum Testen eigener Änderungen: `AUFTRAG_DATEN` auf einen temporären Ordner setzen und `--test` mit anderem `--port` verwenden.
+Automatische Tests (`tests/`, nur Standardbibliothek, eigener temporärer Datenordner, nie `daten/`):
+
+    python -m unittest                    # alle, rund 10 Sekunden
+    python -m unittest -v tests.test_zeiten   # nur ein Bereich, mit Beschreibung jeder Prüfung
+
+GitHub führt sie bei jedem Pull Request und auf `main` aus (`.github/workflows/tests.yml`, Linux und Windows).
+Bei Änderungen am Server passende Tests ergänzen; ändern sich Rechte, die Tabelle `RIGHTS` in `tests/test_rechte.py` und die in `ANLEITUNG.md` anpassen.
+
+Zum Testen eigener Änderungen von Hand: `AUFTRAG_DATEN` auf einen temporären Ordner setzen und `--test` mit anderem `--port` verwenden.
 Ohne `--test`/`--heimnetz` startet der Server nur mit HTTPS (`--cert/--key` oder `--proxy`) – so lassen.
 
 ## Fachliche Regeln
